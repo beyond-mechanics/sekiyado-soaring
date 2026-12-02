@@ -431,3 +431,106 @@ def render_props(path, views, samples, ground_z=0.0, res=(1600, 900)):
         bpy.ops.render.render(write_still=True)
         out.append(p)
     return out
+
+
+# ---------- 操縦席の中（外からキャノピー越しに見える分） ----------
+def _ellipsoid(name, center, radii, mat, seg=16, rings=10):
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=rings, radius=1.0)
+    bmesh.ops.scale(bm, vec=Vector((radii[0], radii[2], radii[1])), verts=bm.verts)
+    bm.to_mesh(me); bm.free()
+    for p in me.polygons:
+        p.use_smooth = True
+    if mat:
+        me.materials.append(mat)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.location = sim(*center)
+    return ob
+
+
+def pilot_figure(name, pos, mats, detail=True, lean=0.45, cap=True):
+    """座ったパイロット（胴・肩・頭・帽子）。pos は腰の位置（シム座標）。three.js 版の pilot() と同じ寸法。"""
+    x, y, z = pos
+    seg, rings = (16, 10) if detail else (8, 5)
+    root = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(root)
+    root.location = sim(x, y, z)
+    parts = []
+    t = _ellipsoid(name + '_torso', (0, 0.05, 0.12), (0.19, 0.30, 0.15), mats['cloth'], seg, rings)
+    t.rotation_euler = (lean, 0, 0)
+    parts.append(t)
+    parts.append(_ellipsoid(name + '_shoulders', (0, 0.24, 0.05), (0.21, 0.07, 0.10), mats['cloth'], seg, rings))
+    parts.append(_ellipsoid(name + '_head', (0, 0.38, -0.04), (0.095, 0.115, 0.105), mats['skin'], seg, rings))
+    if cap:
+        c = _ellipsoid(name + '_cap', (0, 0.42, -0.04), (0.105, 0.075, 0.115), mats['cap'], seg, rings)
+        parts.append(c)
+        parts.append(box(name + '_visor', 0.15, 0.012, 0.09, mats['cap']))
+        parts[-1].location = sim(0, 0.42, -0.15)
+    for p in parts:
+        p.parent = root
+    return [root, *parts]
+
+
+def interior_shell(name, fuse, mat, zrange, skip_mats=('canopy_glass', 'canopy_frame'), scale=(0.965, 0.965, 0.995)):
+    """胴体の内壁：胴体を少し縮めて裏返したもの（ガラスと枠の面は除く）。外から覗いたときに中が抜けて見えないように。"""
+    me = fuse.data.copy()
+    me.name = name
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    skip = {i for i, m in enumerate(me.materials) if m and m.name.split('.')[0] in skip_mats}
+    z0, z1 = zrange          # キャノピーから見える範囲だけ残す（シムの z ＝ Blender の -y）
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index in skip or not (z0 < -f.calc_center_median().y < z1)], context='FACES')
+    bmesh.ops.scale(bm, vec=Vector((scale[0], scale[2], scale[1])), verts=bm.verts)
+    bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    for f in bm.faces:
+        f.material_index = 0
+    bm.to_mesh(me); bm.free()
+    me.materials.clear(); me.materials.append(mat)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.matrix_world = fuse.matrix_world.copy()
+    return ob
+
+
+def cabin_materials():
+    return {
+        'shell': principled('interior_dark', (0.035, 0.037, 0.04), rough=0.85),
+        'seat': principled('seat_cushion', (0.05, 0.06, 0.08), rough=0.9),
+        'cloth': principled('pilot_cloth', (0.10, 0.13, 0.20), rough=0.9),
+        'cloth2': principled('pilot_cloth2', (0.20, 0.20, 0.18), rough=0.9),
+        'skin': principled('pilot_skin', (0.55, 0.38, 0.28), rough=0.6),
+        'cap': principled('pilot_cap', (0.80, 0.80, 0.76), rough=0.7),
+        'cap2': principled('pilot_cap2', (0.55, 0.06, 0.05), rough=0.7),
+        'panel': principled('panel_hood', (0.02, 0.02, 0.022), rough=0.6),
+    }
+
+
+CABIN_KEEP = ('interior_dark', 'seat_cushion', 'pilot_cloth', 'pilot_cloth2', 'pilot_skin', 'pilot_cap', 'pilot_cap2', 'panel_hood')
+
+
+def cabin(fuse, pilots, hoods, zrange, detail=True):
+    """操縦席の中身を 'interior' 空ノードの下にまとめる。pilots：[(名前, 腰の位置, 服, 帽子)]、hoods：[(中心, 幅, 奥行き)]。
+    パイロットは pilot_1（本人：前席・左席）・pilot_2。コックピット視点では pilot_1 を隠す（目の位置が頭の中）。"""
+    M = cabin_materials()
+    root = bpy.data.objects.new('interior', None)
+    bpy.context.scene.collection.objects.link(root)
+    objs = [root]
+    sh = interior_shell('interior_shell', fuse, M['shell'], zrange)
+    sh.parent = root
+    objs.append(sh)
+    for nm, pos, cloth, cap in pilots:
+        figs = pilot_figure(nm, pos, dict(M, cloth=M[cloth], cap=M[cap]), detail)
+        figs[0].parent = root
+        objs += figs
+        seat = box(nm + '_seat', 0.42, 0.05, 0.50, M['seat'], bevel=0.02 if detail else 0.0)
+        seat.location = sim(pos[0], pos[1] - 0.16, pos[2] - 0.05); seat.parent = root
+        back = box(nm + '_seatback', 0.42, 0.55, 0.05, M['seat'], bevel=0.02 if detail else 0.0)
+        back.location = sim(pos[0], pos[1] + 0.12, pos[2] + 0.30); back.rotation_euler = (0.45, 0, 0); back.parent = root
+        objs += [seat, back]
+    for k, (c, w, d) in enumerate(hoods):
+        h = box(f'panel_hood_{k}', w, 0.05, d, M['panel'], bevel=0.015 if detail else 0.0)
+        h.location = sim(*c); h.parent = root
+        objs.append(h)
+    return objs
