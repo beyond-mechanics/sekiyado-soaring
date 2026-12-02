@@ -1,0 +1,40 @@
+name: Godot flight core match test
+# Godot 版の飛行コア（godot/core、GDScript）が JS 版（src/sim）と同じ軌跡を描くかを確かめる。
+# 費用節約：Linux だけ（Godot はヘッドレスで約 1 分）。push は main だけ、PR の新しい push で古い実行は止める。
+on:
+  push:
+    branches: [main]
+    paths: ['src/sim/**', 'godot/**', '.github/workflows/godot-flightcore.yml']
+  pull_request:
+    paths: ['src/sim/**', 'godot/**', '.github/workflows/godot-flightcore.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: godot-flightcore-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Godot をキャッシュ
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux
+      - name: Godot を取得
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          curl -sSLo g.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q g.zip && rm g.zip && mv Godot_v*_linux.x86_64 godot
+      - name: 一致テスト
+        run: GODOT=~/godot/godot ./godot/tests/run.sh

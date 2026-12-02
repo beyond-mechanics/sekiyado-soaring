@@ -1,0 +1,240 @@
+# 地形：滑走路周辺の詳細地形（航空写真＋DEM5）、約 8 km 四方の広域地形、約 300 km 四方の遠景地形（地球の丸み付き）。
+# 高さの補間は src/world/terrain.js の makeHeight（と UE5 版の高さマップ変換ツール）と同じ式なので、
+# Electron 版と同じ場所で同じ高さになる（飛行コアの接地判定もこの高さを使う）。
+# 座標：x=東, y=上, z=南 [m]、原点は滑走路の中心付近。Godot の座標系そのまま。
+class_name Terrain
+extends Node3D
+
+const R_EARTH := 6371000.0
+const DATA := "res://data/"
+
+# 8 km 四方
+var wxmin := 0.0
+var wzmin := 0.0
+var wsize := 0.0
+var wseg := 128
+var wh := PackedFloat64Array()
+# 滑走路周辺の詳細域
+var dxmin := 0.0
+var dzmin := 0.0
+var dwidth := 0.0
+var ddepth := 0.0
+var dsegx := 0
+var dsegz := 0
+var dh := PackedFloat64Array()
+var pixel_meters := 1.0
+# 遠景（約 300 km 四方）
+var far_n := 0
+var far_half := 0.0
+var far_h := PackedInt32Array()
+# 土地被覆
+var landcover := {}
+var lc_mid: Image = null
+
+var field_elevation := 0.0
+
+
+static func _json(file: String) -> Variant:
+	var f := FileAccess.open(DATA + file, FileAccess.READ)
+	if f == null:
+		push_error("地形データがありません: " + file + "（node godot/tools/sync_data.mjs を実行）")
+		return null
+	return JSON.parse_string(f.get_as_text())
+
+
+func load_data() -> void:
+	var meta: Dictionary = _json("terrain.json")
+	var dem: Dictionary = _json("elevation.json")
+	var det: Dictionary = _json("detail.json")
+	wxmin = meta.xmin
+	wzmin = meta.zmin
+	wsize = meta.size
+	wseg = int(dem.segments)
+	wh = PackedFloat64Array(dem.heights)
+	dxmin = det.xmin
+	dzmin = det.zmin
+	dwidth = det.width
+	ddepth = det.depth
+	dsegx = int(det.segx)
+	dsegz = int(det.segz)
+	dh = PackedFloat64Array(det.heights)
+	pixel_meters = det.get("pixelMeters", 1.0)
+	# 遠景：先頭 16 バイト（N:uint32, half:float32, 予備）＋ int16 の (N+1)² 点
+	var fb := FileAccess.get_file_as_bytes(DATA + "far_dem.bin")
+	if fb.size() > 16:
+		far_n = fb.decode_u32(0)
+		far_half = fb.decode_float(4)
+		var cnt := (far_n + 1) * (far_n + 1)
+		far_h.resize(cnt)
+		for i in cnt:
+			far_h[i] = fb.decode_s16(16 + i * 2)
+	var lc = _json("landcover.json")
+	if lc is Dictionary:
+		landcover = lc
+		lc_mid = (load(DATA + "landcover_mid.png") as Texture2D).get_image()
+		if lc_mid.is_compressed():
+			lc_mid.decompress()
+	field_elevation = height(0.0, 0.0)
+
+
+func _sample(h: PackedFloat64Array, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, x: float, z: float) -> float:
+	var u := maxf(0.0, minf(nx - 1e-7, (x - xmin) / width * nx))
+	var v := maxf(0.0, minf(nz - 1e-7, (z - zmin) / depth * nz))
+	var i := int(u)
+	var j := int(v)
+	var a := u - i
+	var b := v - j
+	var n := nx + 1
+	return (h[j * n + i] * (1.0 - a) + h[j * n + i + 1] * a) * (1.0 - b) + (h[(j + 1) * n + i] * (1.0 - a) + h[(j + 1) * n + i + 1] * a) * b
+
+
+func _far_sample(x: float, z: float) -> float:
+	if far_n == 0:
+		return field_elevation
+	var N := far_n
+	var u := (x + far_half) / (2.0 * far_half) * N
+	var v := (z + far_half) / (2.0 * far_half) * N
+	var i := clampi(int(floorf(u)), 0, N - 1)
+	var j := clampi(int(floorf(v)), 0, N - 1)
+	var a := u - i
+	var b := v - j
+	var n := N + 1
+	return (far_h[j * n + i] * (1.0 - a) + far_h[j * n + i + 1] * a) * (1.0 - b) + (far_h[(j + 1) * n + i] * (1.0 - a) + far_h[(j + 1) * n + i + 1] * a) * b
+
+
+# 地面の標高 [m]（terrain.js の makeHeight と同じ）
+func height(x: float, z: float) -> float:
+	if x < wxmin or x > wxmin + wsize or z < wzmin or z > wzmin + wsize:
+		return _far_sample(x, z) - (x * x + z * z) / (2.0 * R_EARTH)
+	var low := _sample(wh, wxmin, wzmin, wsize, wsize, wseg, wseg, x, z)
+	var edge := minf(minf(x - dxmin, dxmin + dwidth - x), minf(z - dzmin, dzmin + ddepth - z))
+	if edge <= 0.0:
+		return low
+	var mix := minf(1.0, edge / (wsize / wseg))
+	return low + (_sample(dh, dxmin, dzmin, dwidth, ddepth, dsegx, dsegz, x, z) - low) * mix
+
+
+# 土地被覆の分類（ESA WorldCover のコード、10=樹林 … 80=水面）。データが無ければ 0
+func landcover_class(x: float, z: float) -> int:
+	if lc_mid == null:
+		return 0
+	var g: Dictionary = landcover.grids.mid
+	var N := int(g.N)
+	var half: float = g.half
+	var i := int(floorf((x + half) / (2.0 * half / N)))
+	var j := int(floorf((z + half) / (2.0 * half / N)))
+	if i < 0 or j < 0 or i >= N or j >= N:
+		return -1
+	return int(round(lc_mid.get_pixel(i, j).r * 255.0))
+
+
+# ---------------- メッシュ ----------------
+
+func build(quality: int) -> void:
+	var photo_mat := func(tex_file: String) -> ShaderMaterial:
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/ground.gdshader")
+		m.set_shader_parameter("photo", load(DATA + tex_file))
+		m.set_shader_parameter("grain", _grain_texture())
+		return m
+	# 詳細域（航空写真 約 1 m/画素）
+	add_child(_grid_mesh("詳細地形", dxmin, dzmin, dwidth, ddepth, dsegx, dsegz, photo_mat.call("terrain_detail.jpg"), Rect2()))
+	# 8 km 四方（詳細域はくり抜く）
+	add_child(_grid_mesh("広域地形", wxmin, wzmin, wsize, wsize, wseg, wseg, photo_mat.call("terrain_wide.jpg"), Rect2(dxmin, dzmin, dwidth, ddepth)))
+	# 遠景（300 km 四方、8 km 四方はくり抜く）
+	if far_n > 0:
+		var step := 3 if quality == 0 else 2
+		var segs := far_n / step
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/far.gdshader")
+		if landcover.has("grids"):
+			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
+			m.set_shader_parameter("lc_far", load(DATA + "landcover_far.png"))
+			m.set_shader_parameter("lc_half", Vector2(landcover.grids.mid.half, landcover.grids.far.half))
+			var pal: Dictionary = landcover.get("palette", {})
+			for c in pal:
+				var col: Array = pal[c].color
+				m.set_shader_parameter("c" + str(c), Color8(int(col[0]), int(col[1]), int(col[2])).srgb_to_linear())
+		var mi := _grid_mesh("遠景", -far_half, -far_half, 2.0 * far_half, 2.0 * far_half, segs, segs, m, Rect2(wxmin + 60.0, wzmin + 60.0, wsize - 120.0, wsize - 120.0), true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+# 格子状のメッシュ。hole の中に収まる三角形は作らない。far=true なら遠景（8 km 四方の縁を少し下げて重なりを隠す）
+func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, mat: Material, hole: Rect2, far := false) -> MeshInstance3D:
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var normals := PackedVector3Array()
+	var n := nx + 1
+	verts.resize(n * (nz + 1))
+	uvs.resize(verts.size())
+	normals.resize(verts.size())
+	var hgrid := PackedFloat32Array()
+	hgrid.resize(verts.size())
+	var wide_rect := Rect2(wxmin, wzmin, wsize, wsize)
+	for j in nz + 1:
+		var z := zmin + depth * j / nz
+		for i in n:
+			var x := xmin + width * i / nx
+			var h := height(x, z)
+			if far and wide_rect.has_point(Vector2(x, z)):
+				h -= 3.0
+			hgrid[j * n + i] = h
+			verts[j * n + i] = Vector3(x, h, z)
+			uvs[j * n + i] = Vector2(float(i) / nx, float(j) / nz)
+	var dx := width / nx
+	var dz := depth / nz
+	for j in nz + 1:
+		for i in n:
+			var hl := hgrid[j * n + maxi(i - 1, 0)]
+			var hr := hgrid[j * n + mini(i + 1, nx)]
+			var hu := hgrid[maxi(j - 1, 0) * n + i]
+			var hd := hgrid[mini(j + 1, nz) * n + i]
+			normals[j * n + i] = Vector3((hl - hr) / (dx * (mini(i + 1, nx) - maxi(i - 1, 0))), 1.0, (hu - hd) / (dz * (mini(j + 1, nz) - maxi(j - 1, 0)))).normalized()
+	var idx := PackedInt32Array()
+	var use_hole := hole.size.x > 0.0
+	for j in nz:
+		for i in nx:
+			var a := j * n + i
+			if use_hole:
+				var cx := xmin + width * (i + 0.5) / nx
+				var cz := zmin + depth * (j + 0.5) / nz
+				if far:
+					# 遠景はセルの 4 隅すべてが穴の中なら作らない（縁は 8 km 四方の下に潜らせる）
+					if hole.has_point(Vector2(xmin + width * i / nx, zmin + depth * j / nz)) and hole.has_point(Vector2(xmin + width * (i + 1) / nx, zmin + depth * (j + 1) / nz)):
+						continue
+				elif hole.has_point(Vector2(cx, cz)):
+					continue
+			# 上から見て時計回り（Godot の表面の向き）
+			idx.append_array([a, a + 1, a + n, a + 1, a + n + 1, a + n])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = name_
+	mi.mesh = mesh
+	mi.extra_cull_margin = 50.0
+	return mi
+
+
+# 近くで見たときの草地のざらつき（手続き生成のノイズ）
+var _grain: NoiseTexture2D = null
+func _grain_texture() -> NoiseTexture2D:
+	if _grain == null:
+		var nz := FastNoiseLite.new()
+		nz.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		nz.frequency = 0.02
+		nz.fractal_octaves = 4
+		_grain = NoiseTexture2D.new()
+		_grain.width = 512
+		_grain.height = 512
+		_grain.seamless = true
+		_grain.noise = nz
+		_grain.generate_mipmaps = true
+	return _grain
