@@ -173,6 +173,8 @@ const FRAG = /* glsl */`
   }
 `;
 
+function smoothstep(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+
 export function buildClouds(scene, atmo, height, env, quality, enabled) {
   const group = new THREE.Group(); scene.add(group);
   const sunDir = env.sunDir;
@@ -183,7 +185,9 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
   // 上昇気流の上に雲（風で流された位置）
   for (const t of atmo.thermals) {
     const [cx, cz] = atmo.thermalCenter(t, base);
-    centers.push({ x: cx, z: cz, size: t.r * 1.6 + 150, tall: 250 + t.w * 120, thermal: 1 });
+    const c = { x: cx, z: cz, size: t.r * 1.6 + 150, tall: 250 + t.w * 120, thermal: 1, t };
+    c.x0 = cx; c.z0 = cz; c.size0 = c.size; c.tall0 = c.tall;
+    centers.push(c);
   }
   // 遠くの雲（景観用）
   const extra = [8, 25, 45, 70][quality];
@@ -201,10 +205,13 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
       const hRatio = Math.pow(rnd(), 1.4), h = hRatio * c.tall;
       const shrink = 1 - hRatio * 0.55;
       const s = (c.size * 0.45 + rnd() * c.size * 0.3) * (0.7 + shrink * 0.4);
-      puffs.push({
+      const p = {
         x: c.x + Math.cos(a) * r * shrink, y: g0 + h + c.size * 0.18, z: c.z + Math.sin(a) * r * shrink,
         sx: s, sy: s * 0.8, hRatio, thermal: c.thermal, rot: rnd() * 6.2832, w: 9 / per
-      });
+      };
+      // 上昇気流の雲は、気流の寿命に合わせて育って消える（元の形からの相対位置を覚えておく）
+      if (c.t) { p.c = c; p.dx = p.x - c.x; p.dz = p.z - c.z; p.dy = h + c.size * 0.18; p.g0 = g0; p.sx0 = p.sx; p.sy0 = p.sy; }
+      puffs.push(p);
     }
   }
 
@@ -252,6 +259,30 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
     lastCam.copy(camPos);
   }
 
+  // 積雲の一生：気流の泡が雲底に届くと生まれ、育ち、気流が止まると風に流されながら崩れて消える
+  const ph = {}, life = centers.filter(c => c.t && c.t.period > 0);
+  const lifePuffs = puffs.filter(p => p.c && p.c.t.period > 0);
+  const drift = atmo.windSpeed * atmo.profile(base);
+  let lastLife = -Infinity, lastShadow = 0, version = 0;
+  function grow(time) {
+    for (const c of life) {
+      atmo.phase(c.t, time, ph);
+      const a = ph.age;
+      const g = smoothstep((a - 0.18) / 0.17) * (1 - smoothstep((a - 0.8) / 0.16)) * Math.sqrt(Math.max(0.5, ph.env > 0 ? ph.env : 0.8));
+      const d = a > 0.8 ? drift * (a - 0.8) * c.t.period : 0;
+      c.g = g; c.x = c.x0 + ph.ox + atmo.wdx * d; c.z = c.z0 + ph.oz + atmo.wdz * d;
+      c.size = c.size0 * g; c.tall = c.tall0 * g;
+    }
+    for (const p of lifePuffs) {
+      const c = p.c, g = c.g, k = 0.4 + 0.6 * g;
+      p.x = c.x + p.dx * k; p.z = c.z + p.dz * k; p.y = p.g0 + p.dy * k;
+      p.sx = p.sx0 * g; p.sy = p.sy0 * g;
+    }
+    version++;
+  }
+  const hasLife = life.length > 0;
+  if (hasLife) grow(0);
+
   // 雲の影
   const shadowTex = buildShadowMap(puffs, sunDir, height, quality);
   const old = cloudShadowUniforms.cloudShadowMap.value;
@@ -261,7 +292,20 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
 
   return {
     group, puffCount: count, centers,
-    update(camPos) { if (camPos.distanceToSquared(lastCam) > 15 * 15) sort(camPos); },
+    get version() { return version; },
+    update(camPos, time = 0) {
+      // 2 秒ごとに雲を育て直し、影は 30 秒ごとに作り直す（重いので）
+      if (hasLife && Math.abs(time - lastLife) > 2) {
+        lastLife = time; grow(time); sort(camPos);
+        if (Math.abs(time - lastShadow) > 30) {
+          lastShadow = time;
+          const t = buildShadowMap(puffs, sunDir, height, quality), prev = cloudShadowUniforms.cloudShadowMap.value;
+          cloudShadowUniforms.cloudShadowMap.value = t; if (prev !== blankShadow) prev.dispose();
+        }
+        return;
+      }
+      if (camPos.distanceToSquared(lastCam) > 15 * 15) sort(camPos);
+    },
     dispose() { scene.remove(group); geo.dispose(); quad.dispose(); mat.dispose(); tex.dispose(); }
   };
 }

@@ -24,18 +24,50 @@ function noise1(t, seed) {
   return (hash(i + seed * 17.3) * (1 - u) + hash(i + 1 + seed * 17.3) * u) * 2 - 1;
 }
 
+// 日射による上昇気流の強さ（0〜1）。朝 8:30 ごろから育ち、昼前後が最大、夕方に弱まる。
+export function diurnalFactor(hour) { return smooth((hour - 8.5) / 3) * smooth((18 - hour) / 3); }
+// 時刻ごとの雲底（対地）[m]。朝は低く（約 700 m）、午後に上がる（約 1500 m）。
+export function cloudBaseForHour(hour) { return 700 + 800 * smooth((hour - 9) / 5); }
+
+// 寿命のある上昇気流の今の状態。period > 0 の気流は「生まれる→強まる→弱まって消える→少し休む」を繰り返し、
+// 生まれ直すたびに発生源のまわりで位置と強さが少し変わる。泡が昇るので、若い気流はまだ低い所にしか届かない。
+//   env：強さの倍率（0 なら今は止まっている）、ox/oz：発生源からのずれ [m]、top：届いている高さ（対地）[m]
+export function thermalPhase(t, time, cloudBase, out = {}) {
+  if (!(t.period > 0)) {
+    out.env = 0.85 + 0.15 * Math.sin(time * 0.01 + t.phase);
+    out.ox = 0; out.oz = 0; out.top = Infinity; out.age = 0.4;
+    return out;
+  }
+  const u = (time + t.t0) / t.period, k = Math.floor(u), cyc = u - k;
+  out.age = cyc;
+  out.env = cyc < 0.8 ? Math.pow(Math.sin(Math.PI * cyc / 0.8), 0.7) * (0.7 + 0.6 * hash(k * 3.7 + t.z * 0.01)) : 0;
+  out.ox = (hash(k * 7.13 + t.x * 0.01) - 0.5) * t.r * 1.2;
+  out.oz = (hash(k * 5.31 + t.z * 0.013) - 0.5) * t.r * 1.2;
+  out.top = cloudBase * Math.min(1, cyc / 0.22);
+  return out;
+}
+
 export class Atmosphere {
-  constructor({ windSpeed = 0, windFrom = 0, thermalScale = 1, turbulence = 0.5, cloudBase = 1350 } = {}) {
+  // thermals：上昇気流の一覧（{x, z, r, w, period, t0}、省略時は練習用の固定 6 か所）
+  // hour：時刻を与えると日射で強さが変わり、雲底も時刻から決まる（cloudBase を与えればそちらが優先）
+  constructor({ windSpeed = 0, windFrom = 0, thermalScale = 1, turbulence = 0.5, cloudBase, hour = null, thermals = null } = {}) {
     this.windSpeed = windSpeed;
     this.windFrom = windFrom * Math.PI / 180; // 風が吹いてくる方位
     this.thermalScale = thermalScale;
     this.turbulence = turbulence;
-    this.cloudBase = cloudBase;
+    this.hour = hour;
+    this.diurnal = hour == null ? 1 : diurnalFactor(hour);
+    this.cloudBase = cloudBase ?? (hour == null ? 1350 : cloudBaseForHour(hour));
     // 吹いていく方向の単位ベクトル
     const to = this.windFrom + Math.PI;
     this.wdx = Math.sin(to); this.wdz = -Math.cos(to);
-    this.thermals = thermalScale > 0 ? FIXED_THERMALS.map(t => ({ ...t, w: t.w * thermalScale, phase: hash(t.x) * 6.28 })) : [];
+    const k = thermalScale * this.diurnal;
+    this.thermals = k > 0 ? (thermals || FIXED_THERMALS).map(t => ({ period: 0, t0: 0, ...t, w: t.w * k, phase: hash(t.x) * 6.28 })) : [];
+    this._ph = {};
   }
+
+  // 上昇気流の今の状態（雲や表示用）
+  phase(t, time, out = {}) { return thermalPhase(t, time, this.cloudBase, out); }
 
   // 高度（対地）での平均風の倍率：対数則、10m で 1.0、300m 以上で約 1.6
   profile(agl) {
@@ -56,17 +88,22 @@ export class Atmosphere {
     const ramp = Math.min(1, Math.max(0, agl) / 160);
     const top = 1 - smooth((agl - this.cloudBase * 0.82) / (this.cloudBase * 0.18));
     if (top <= 0) return 0;
+    const ph = this._ph;
     for (const t of this.thermals) {
       const [cx, cz] = this.thermalCenter(t, agl);
-      const d = Math.hypot(x - cx, z - cz);
+      thermalPhase(t, time, this.cloudBase, ph);
+      if (ph.env <= 0) continue;
+      const d = Math.hypot(x - cx - ph.ox, z - cz - ph.oz);
       if (d > t.r * 3.2) continue;
-      const pulse = 0.85 + 0.15 * Math.sin(time * 0.01 + t.phase);
+      // 泡の先端より上にはまだ届いていない
+      const reach = ph.top === Infinity ? 1 : 1 - smooth((agl - ph.top) / 150);
+      if (reach <= 0) continue;
       const core = Math.exp(-(d * d) / (t.r * t.r));
       const ring = Math.exp(-((d - 1.7 * t.r) ** 2) / ((0.55 * t.r) ** 2));
-      w += t.w * pulse * (core - 0.32 * ring);
+      w += t.w * ph.env * reach * (core - 0.32 * ring);
     }
     // 熱的な一般沈下（気流のない場所はわずかに下降）
-    return (w - 0.12 * this.thermalScale) * ramp * top;
+    return (w - 0.12 * this.thermalScale * this.diurnal) * ramp * top;
   }
 
   // 位置 (x, y, z) と対地高度 agl における風ベクトル（大気の速度）

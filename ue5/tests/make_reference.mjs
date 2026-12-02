@@ -48,7 +48,9 @@ for (const sc of spec.scenarios) {
   // C++ 用の平文シナリオ
   const lines = [`aircraft ${sc.aircraft}`, `mode ${sc.mode}`, `dt ${fmt(dt)}`, `steps ${steps}`, `sampleEvery ${spec.sampleEvery}`,
     `assist ${sc.assist ? 1 : 0}`, `release ${fmt(sc.release ?? -1)}`,
-    `atmo ${[sc.atmo.windSpeed, sc.atmo.windFrom, sc.atmo.thermalScale, sc.atmo.turbulence, sc.atmo.cloudBase].map(fmt).join(' ')}`,
+    `atmo ${[sc.atmo.windSpeed, sc.atmo.windFrom, sc.atmo.thermalScale, sc.atmo.turbulence, atmo.cloudBase].map(fmt).join(' ')}`,
+    `hour ${fmt(sc.atmo.hour ?? -1)}`,
+    ...(sc.atmo.thermals || []).map(t => `thermal ${[t.x, t.z, t.r, t.w, t.period ?? 0, t.t0 ?? 0].map(fmt).join(' ')}`),
     `start ${[s.x, s.y, s.z, s.heading].map(fmt).join(' ')} ${s.onGround ? 1 : 0} ${fmt(sc.start.launch ?? 0)}`];
   let prevSeg = null;
   const input = { roll: 0, pitch: 0, yaw: 0 };

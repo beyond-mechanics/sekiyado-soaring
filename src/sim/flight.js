@@ -6,18 +6,30 @@
 //       ウインチ曳航の索の張力などの外力は env.ext {x, y, z} [N] で受け取る。
 import { RHO, G, airDensity } from './atmosphere.js';
 
+// 機体の値は公表値に合わせた（scripts は ue5/tests の C++ と共通）。
+//   Duo Discus T：翼幅 20 m、翼面積 16.4 m²、複座で約 620 kg、最良滑空比 45（約 100 km/h）、最小沈下 約 0.58 m/s、VNE 250 km/h
+//   Super Dimona HK36 TC（100 hp）：翼幅 16.33 m、翼面積 15.3 m²、最大 770 kg、滑空比 27（フェザー時）、最小沈下 約 1.0 m/s
+// 抗力係数は CD0 + k·CL²（誘導抗力、k ≈ 1/(π e AR)）に、層流翼の「バケット」の外で増える形状抗力を足す：
+//   CL > CLhi では kHi·(CL − CLhi)²（低速で沈下が増える）、CL < CLlo では kLo·(CLlo − CL)²（高速側）
+// rollRate：最大ロール速度 [rad/s]、rollTau：ロールの応答の時定数 [s]（翼が長いほど重い）
 export const AIRCRAFT = {
   glider: {
-    name: '複座練習グライダー', mass: 540, S: 17.9, span: 17, CLa: 5.4, alpha0: -0.045, CLmax: 1.42,
-    CD0: 0.0105, k: 0.0205, CDbrake: 0.05, trim: 25, vne: 77, gearH: 0.95, groundAlpha: 0.035,
-    mu: 0.07, brakeMu: 0.35, rollRate: 0.75, power: 0, staticThrust: 0
+    name: 'Duo Discus T（複座）', mass: 620, S: 16.4, span: 20, CLa: 5.6, alpha0: -0.045, CLmax: 1.5,
+    CD0: 0.00874, k: 0.01414, CLhi: 1.0, kHi: 0.04, CLlo: 0.4, kLo: 0.025, CDbrake: 0.08, trim: 25, vne: 69.4, gearH: 0.95, groundAlpha: 0.06,
+    mu: 0.07, brakeMu: 0.35, rollRate: 0.45, rollTau: 0.5, power: 0, staticThrust: 0
   },
   dimona: {
-    name: 'SUPER DIMONA TC100', mass: 770, S: 15.3, span: 16.3, CLa: 5.3, alpha0: -0.04, CLmax: 1.6,
-    CD0: 0.0185, k: 0.0225, CDbrake: 0.045, trim: 28, vne: 72, gearH: 1.25, groundAlpha: 0.02,
-    mu: 0.06, brakeMu: 0.35, rollRate: 0.85, power: 73500, propEff: 0.5, staticThrust: 2100
+    name: 'SUPER DIMONA TC100', mass: 770, S: 15.3, span: 16.3, CLa: 5.3, alpha0: -0.04, CLmax: 1.75,
+    CD0: 0.016, k: 0.0215, CLhi: 1.1, kHi: 0.03, CLlo: 0.35, kLo: 0.02, CDbrake: 0.07, trim: 28, vne: 72, gearH: 1.25, groundAlpha: 0.02,
+    mu: 0.06, brakeMu: 0.35, rollRate: 0.6, rollTau: 0.4, power: 73500, propEff: 0.58, staticThrust: 2100
   }
 };
+
+// 形状抗力係数（揚力係数で変わる）
+export function profileCD(a, CL) {
+  const hi = Math.max(0, CL - a.CLhi), lo = Math.max(0, a.CLlo - CL);
+  return a.CD0 + a.kHi * hi * hi + a.kLo * lo * lo;
+}
 
 export const RUNWAY_HEADING = -0.131;   // RWY 36 の方位（北から時計回り, rad）
 // 離陸・着陸の向き：普段は RWY 18（北端から南へ）を使う（2026-11 部員の指摘で反転）
@@ -116,7 +128,7 @@ export function stepFlight(s, input, dt, env, assist) {
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3);
     const { CL } = CLof(a, s.alpha);
     const q = 0.5 * rho * Va * Va;
-    const L = q * a.S * CL, D = q * a.S * (a.CD0 + a.k * CL * CL + brakeCD);
+    const L = q * a.S * CL, D = q * a.S * (profileCD(a, CL) + a.k * CL * CL + brakeCD);
     const W = a.mass * G, N = Math.max(0, W - L - E.y);
     const mu = a.mu + s.brake * a.brakeMu;
     const fr = gs > 0.05 ? mu * N : 0;
@@ -150,7 +162,7 @@ export function stepFlight(s, input, dt, env, assist) {
     const L = q * a.S * CL;
     // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
     const hb = Math.max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
-    const CD = a.CD0 + a.k * ge * CL * CL + brakeCD + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
+    const CD = profileCD(a, CL) + a.k * ge * CL * CL + brakeCD + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
     const D = q * a.S * CD;
     // 横・方向
     const effV = Math.min(1, ias / 20);
@@ -168,11 +180,11 @@ export function stepFlight(s, input, dt, env, assist) {
       s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * effV) + disturb * 0.3 * dt;
       s.p = (s.bank - b0) / dt;
     } else {
-      // ロール速度 p：補助翼の指示へ時定数 0.35 s で近づく（慣性と減衰）。上反角効果（横滑りで傾く）、
+      // ロール速度 p：補助翼の指示へ時定数 rollTau で近づく（慣性と減衰）。上反角効果（横滑りで傾く）、
       // 長い翼の旋回で外側の翼が速く揚力が大きいことによるオーバーバンク傾向、突風・上昇気流の差を足す。
       const pCmd = input.roll * a.rollRate * effV * (1 - stall * 0.5)
         + 0.8 * s.beta * effV + 0.02 * Math.sin(2 * s.bank) * a.span / Math.max(V, 10) + disturb;
-      s.p += (pCmd - s.p) * Math.min(1, dt / 0.35);
+      s.p += (pCmd - s.p) * Math.min(1, dt / a.rollTau);
       s.bank += s.p * dt;
     }
     // 失速時は片翼が落ちる

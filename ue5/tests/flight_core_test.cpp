@@ -24,7 +24,8 @@ struct Scenario {
   double dt = 0, release = -1, launchSpeed = 0;
   long steps = 0, sampleEvery = 1;
   bool assist = false, onGround = false;
-  double atmo[5] = {}, start[4] = {};
+  double atmo[5] = {}, start[4] = {}, hour = -1;
+  std::vector<Thermal> thermals;
   std::vector<Seg> segs;
 };
 
@@ -45,6 +46,8 @@ static bool LoadScenario(const std::string& file, Scenario& sc) {
     else if (key == "sampleEvery") sc.sampleEvery = std::atol(t[0].c_str());
     else if (key == "assist") sc.assist = t[0] == "1";
     else if (key == "release") sc.release = Num(t[0]);
+    else if (key == "hour") sc.hour = Num(t[0]);
+    else if (key == "thermal") { Thermal th{ Num(t[0]), Num(t[1]), Num(t[2]), Num(t[3]), 0, Num(t[4]), Num(t[5]) }; sc.thermals.push_back(th); }
     else if (key == "atmo") for (int i = 0; i < 5; i++) sc.atmo[i] = Num(t[i]);
     else if (key == "start") { for (int i = 0; i < 4; i++) sc.start[i] = Num(t[i]); sc.onGround = t[4] == "1"; sc.launchSpeed = Num(t[5]); }
     else if (key == "seg") { Seg s; s.step = std::atol(t[0].c_str()); for (int i = 0; i < 7; i++) s.v[i] = Num(t[i + 1]); sc.segs.push_back(s); }
@@ -71,7 +74,7 @@ static std::vector<double> Row(const FlightState& s) {
 int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "ue5/tests/reference";
   const char* names[] = { "glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "aerotow_release",
-                          "winch_assist", "winch_manual_release" };
+                          "winch_assist", "winch_manual_release", "thermal_lifecycle" };
   // 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]
   const double tolPos = 0.05, tolVel = 0.01, tolAng = 0.001;
   int failed = 0;
@@ -81,6 +84,7 @@ int main(int argc, char** argv) {
     const auto ref = LoadCsv(dir + "/" + name + ".csv");
     const AircraftParams& a = *FindAircraft(sc.aircraft);
     AtmosphereSettings as; as.windSpeed = sc.atmo[0]; as.windFromDeg = sc.atmo[1]; as.thermalScale = sc.atmo[2]; as.turbulence = sc.atmo[3]; as.cloudBase = sc.atmo[4];
+    as.hour = sc.hour; as.thermals = sc.thermals;
     Atmosphere atmo(as);
     const HeightFn height = TestHeight;
     FlightState s = CreateState(a, sc.start[0], sc.start[1], sc.start[2], sc.start[3], sc.onGround);

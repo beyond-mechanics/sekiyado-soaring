@@ -210,6 +210,7 @@ function makeWeather(centers) {
   const cov = new Float32Array(S * S), top = new Float32Array(S * S), base = new Float32Array(S * S), wsum = new Float32Array(S * S);
   let lo = Infinity, hi = -Infinity;
   for (const c of centers) {
+    if (c.size < 20) continue;   // まだ生まれていない・消えた積雲
     const R = c.size * 0.95, cx = (c.x + WEATHER_HALF) / mpp, cz = (c.z + WEATHER_HALF) / mpp, rp = R / mpp + 2;
     const H = c.tall + c.size * 0.45, B = c.base;
     lo = Math.min(lo, B); hi = Math.max(hi, B + H);
@@ -231,6 +232,7 @@ function makeWeather(centers) {
   }
   const t = new THREE.DataTexture(d, S, S);
   t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+  if (lo === Infinity) { lo = 1000; hi = 1100; }
   return { tex: t, lo: lo - 30, hi: hi + 60 };
 }
 

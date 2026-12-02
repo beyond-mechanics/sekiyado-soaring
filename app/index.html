@@ -28,7 +28,7 @@
   <div class="grid2">
     <label>機体<select id="aircraft">
       <option value="dimona">SUPER DIMONA TC100 · モーターグライダー</option>
-      <option value="glider">複座練習グライダー · エンジンなし</option>
+      <option value="glider">Duo Discus T（複座グライダー）· エンジンなし</option>
     </select></label>
     <label>フライト<select id="mode">
       <option value="powered">自力離陸 · エンジンで滑走路から</option>
@@ -49,6 +49,9 @@
     <label>風速 <output id="windSpeedOut">3 m/s</output><input id="windSpeed" type="range" min="0" max="12" step="1" value="3"></label>
     <label>上昇気流<select id="thermals">
       <option value="0">なし</option><option value="0.7">弱い</option><option value="1" selected>普通</option><option value="1.5">強い</option>
+    </select></label>
+    <label>気流の出方<select id="thermalMode">
+      <option value="natural" selected>地形から自然に（毎回変わる）</option><option value="fixed">練習用（いつも同じ 6 か所）</option>
     </select></label>
     <label>乱気流<select id="turbulence">
       <option value="0">なし</option><option value="0.5" selected>弱い</option><option value="1">普通</option><option value="1.8">強い</option>
