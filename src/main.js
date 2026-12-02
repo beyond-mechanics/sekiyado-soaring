@@ -23,7 +23,7 @@ import { Input } from './input.js';
 import { makeAudio } from './audio.js';
 import { FlightRecorder } from './sim/recorder.js';
 
-const APP_VERSION = '5.3.0-beta.1';
+const APP_VERSION = '5.3.0-beta.2';
 
 const $ = id => document.getElementById(id);
 
@@ -318,6 +318,7 @@ function frame(now) {
   }
   visual.animate(s, paused ? 0 : dt, s.engine.rpm);
   for (const k of ['glider', 'dimona']) cockpits[k].setVisible(camMode === 1 && active !== null && k === s.type && $('start').hidden);
+  cockpits[s.type].animate(s, paused ? 0 : dt);
   // 曳航機と索
   towModel.group.visible = !!tow && $('start').hidden && (tow.attached || tow.departTime < 25);
   if (towModel.group.visible) {
@@ -349,7 +350,8 @@ function frame(now) {
   sound.update({ running: active && !paused, airspeed: s.ias, beta: s.beta, stall: s.stall, brake: s.brake * (s.onGround ? 0 : 1), winch: winch?.attached ? winch.tension : 0, groundSpeed: s.onGround ? Math.hypot(s.vx, s.vz) : 0, rpm: s.engine.rpm, rolling: s.onGround && Math.hypot(s.vx, s.vz) > 1, te: s.te, cockpit: camMode === 1, varioOn: !s.onGround && !tow?.attached && !winch?.attached });
 
   uiTime += dt; if (uiTime > 0.1 && $('start').hidden) { updateHud(); uiTime = 0; }
-  camera.near = camAgl > 300 ? 1 : 0.15; camera.updateProjectionMatrix();
+  // 室内ビューは計器盤まで 0.5 m ほどなので近くまで描く（以前は高度 300 m 以上で 1 m になり計器盤が消えていた）
+  camera.near = camMode === 1 ? 0.03 : camAgl > 300 ? 1 : 0.15; camera.updateProjectionMatrix();
   if (composer) composer.render(); else renderer.render(scene, camera);
 }
 
@@ -364,7 +366,7 @@ function updateCamera(dt) {
   if (camMode === 1) {
     // コックピット
     camera.fov = 72 / L.zoom;
-    v3.copy(plane.parts.eye).applyQuaternion(P.quaternion).add(P.position);
+    v3.copy(plane.parts.eye).add(cockpits[s.type].headOffset(s, v4)).applyQuaternion(P.quaternion).add(P.position);
     camera.position.copy(v3);
     e1.set(L.pitch - 0.14, L.yaw, 0); q1.setFromEuler(e1);
     camera.quaternion.copy(P.quaternion).multiply(q1);
