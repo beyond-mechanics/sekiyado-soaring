@@ -16,14 +16,34 @@ const Thermal kFixedThermals[] = {
 };
 }  // namespace
 
+double DiurnalFactor(double hour) { return Smooth((hour - 8.5) / 3) * Smooth((18 - hour) / 3); }
+double CloudBaseForHour(double hour) { return 700 + 800 * Smooth((hour - 9) / 5); }
+
+void GetThermalPhase(const Thermal& t, double time, double cloudBase, ThermalPhase& out) {
+  if (!(t.period > 0)) {
+    out.env = 0.85 + 0.15 * std::sin(time * 0.01 + t.phase);
+    out.ox = 0; out.oz = 0; out.top = 0; out.unlimited = true; out.age = 0.4;
+    return;
+  }
+  const double u = (time + t.t0) / t.period, k = std::floor(u), cyc = u - k;
+  out.age = cyc; out.unlimited = false;
+  out.env = cyc < 0.8 ? std::pow(std::sin(kPi * cyc / 0.8), 0.7) * (0.7 + 0.6 * Hash(k * 3.7 + t.z * 0.01)) : 0;
+  out.ox = (Hash(k * 7.13 + t.x * 0.01) - 0.5) * t.r * 1.2;
+  out.oz = (Hash(k * 5.31 + t.z * 0.013) - 0.5) * t.r * 1.2;
+  out.top = cloudBase * Min(1, cyc / 0.22);
+}
+
 Atmosphere::Atmosphere(const AtmosphereSettings& s)
     : windSpeed_(s.windSpeed), windFrom_(s.windFromDeg * kPi / 180), thermalScale_(s.thermalScale),
-      turbulence_(s.turbulence), cloudBase_(s.cloudBase) {
+      turbulence_(s.turbulence), cloudBase_(s.cloudBase), diurnal_(s.hour >= 0 ? DiurnalFactor(s.hour) : 1) {
   const double to = windFrom_ + kPi;   // 吹いていく方向
   wdx_ = std::sin(to); wdz_ = -std::cos(to);
-  if (thermalScale_ > 0) {
-    for (const Thermal& t : kFixedThermals) {
-      thermals_.push_back({ t.x, t.z, t.r, t.w * thermalScale_, Hash(t.x) * 6.28 });
+  const double k = thermalScale_ * diurnal_;
+  if (k > 0) {
+    if (s.thermals.empty()) {
+      for (const Thermal& t : kFixedThermals) thermals_.push_back({ t.x, t.z, t.r, t.w * k, Hash(t.x) * 6.28 });
+    } else {
+      for (const Thermal& t : s.thermals) thermals_.push_back({ t.x, t.z, t.r, t.w * k, Hash(t.x) * 6.28, t.period, t.t0 });
     }
   }
 }
@@ -46,18 +66,23 @@ double Atmosphere::Lift(double x, double z, double agl, double time) const {
   const double ramp = Min(1, Max(0, agl) / 160);
   const double top = 1 - Smooth((agl - cloudBase_ * 0.82) / (cloudBase_ * 0.18));
   if (top <= 0) return 0;
+  ThermalPhase ph;
   for (const Thermal& t : thermals_) {
     double cx, cz; ThermalCenter(t, agl, cx, cz);
-    const double d = std::hypot(x - cx, z - cz);
+    GetThermalPhase(t, time, cloudBase_, ph);
+    if (ph.env <= 0) continue;
+    const double d = std::hypot(x - cx - ph.ox, z - cz - ph.oz);
     if (d > t.r * 3.2) continue;
-    const double pulse = 0.85 + 0.15 * std::sin(time * 0.01 + t.phase);
+    // 泡の先端より上にはまだ届いていない
+    const double reach = ph.unlimited ? 1 : 1 - Smooth((agl - ph.top) / 150);
+    if (reach <= 0) continue;
     const double core = std::exp(-(d * d) / (t.r * t.r));
     const double rr = d - 1.7 * t.r, rw = 0.55 * t.r;
     const double ring = std::exp(-(rr * rr) / (rw * rw));
-    w += t.w * pulse * (core - 0.32 * ring);
+    w += t.w * ph.env * reach * (core - 0.32 * ring);
   }
   // 熱的な一般沈下（気流のない場所はわずかに下降）
-  return (w - 0.12 * thermalScale_) * ramp * top;
+  return (w - 0.12 * thermalScale_ * diurnal_) * ramp * top;
 }
 
 void Atmosphere::Wind(double x, double z, double agl, double time, WindSample& out) const {

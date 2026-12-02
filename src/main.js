@@ -15,6 +15,7 @@ import { loadTerrainData, makeHeight, makeDetailTexture, buildLocalTerrain, buil
 import { loadGroundDetail } from './world/ground.js';
 import { buildScenery } from './world/scenery.js';
 import { buildClouds } from './world/clouds.js';
+import { generateThermals } from './world/thermalSources.js';
 import { makeGlider, makeDimona, makeTowPlane } from './aircraft/models.js';
 import { loadGLB, makeAircraftFromGLB } from './aircraft/gltf-models.js';
 import { buildAirfieldProps } from './world/props.js';
@@ -23,12 +24,12 @@ import { Input } from './input.js';
 import { makeAudio } from './audio.js';
 import { FlightRecorder } from './sim/recorder.js';
 
-const APP_VERSION = '5.3.0-beta.2';
+const APP_VERSION = '5.3.0-beta.3';
 
 const $ = id => document.getElementById(id);
 
 // ---------- 設定 ----------
-const DEFAULTS = { aircraft: 'dimona', mode: 'powered', windDir: '0', windSpeed: '3', thermals: '1', turbulence: '0.5', timeOfDay: '12', visibility: '60000', quality: '2', assist: '1', guide: '1', units: 'metric' };
+const DEFAULTS = { aircraft: 'dimona', mode: 'powered', windDir: '0', windSpeed: '3', thermals: '1', thermalMode: 'natural', turbulence: '0.5', timeOfDay: '12', visibility: '60000', quality: '2', assist: '1', guide: '1', units: 'metric' };
 let settings = { ...DEFAULTS };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('sekiyado.settings') || '{}')); } catch { /* 既定値 */ }
 for (const k of Object.keys(DEFAULTS)) { const el = $(k); if (el) el.value = settings[k]; }
@@ -71,6 +72,7 @@ let data, height = () => 10, textures, scenery, clouds, atmo, models = {}, cockp
 let airfieldProps = null, infrastructure = null, fieldElevation = 0;
 let winch = null, winchModel = null, cableLine = null, cableBreakAt = -1;
 const winchForce = { x: 0, y: 0, z: 0 };
+let cloudVersion = 0, cloudWeatherAt = -Infinity;
 let s = null, plane = null, tow = null, towModel = null, ropeLine = null, thermalVisual = null;
 let active = false, paused = false, camMode = 0, hudOn = true, path = [], last = 0, uiTime = 0, trailTime = 0, releaseMsg = 0, resultShown = false;
 const CAM_NAMES = ['追尾', 'コックピット', '外部', '地上'];
@@ -156,7 +158,13 @@ function makeWinchTruck() {
 // 天候（風・上昇気流・時刻・視程）を反映
 function applyWeather() {
   readSettings();
-  atmo = new Atmosphere({ windSpeed: Number(settings.windSpeed), windFrom: Number(settings.windDir), thermalScale: Number(settings.thermals), turbulence: Number(settings.turbulence) });
+  // 上昇気流：「地形から自然に」は土地被覆から毎回違う発生源を選び、時刻で強さと雲底が変わる。「練習用」は固定の 6 か所
+  const natural = settings.thermalMode === 'natural';
+  const thermals = natural ? generateThermals(data.landcover, { seed: (Date.now() / 1000) % 100000 }) : null;
+  atmo = new Atmosphere({
+    windSpeed: Number(settings.windSpeed), windFrom: Number(settings.windDir), thermalScale: Number(settings.thermals), turbulence: Number(settings.turbulence),
+    ...(natural ? { hour: Number(settings.timeOfDay), thermals } : {})
+  });
   env.set({ hour: Number(settings.timeOfDay), visibility: Number(settings.visibility) });
   clouds?.dispose();
   clouds = buildClouds(scene, atmo, height, env, quality, true);
@@ -167,29 +175,45 @@ function applyWeather() {
 }
 
 function makeThermalVisual() {
+  // 上昇気流のガイド表示：輪（6 段）と昇っていく粒。寿命のある気流は、止まっている間は消え、若いうちは泡の先端までしか出ない
   const group = new THREE.Group(); scene.add(group);
+  const top = atmo.cloudBase * 0.85, ph = {};
+  const ringGeo = new THREE.TorusGeometry(0.6, 0.0055, 4, 72);
   const rings = [];
   for (const t of atmo.thermals) {
     for (let i = 0; i < 6; i++) {
-      const alt = 120 + i * 180;
-      const [cx, cz] = atmo.thermalCenter(t, alt);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(t.r * 0.6, 1.4, 4, 72), new THREE.MeshBasicMaterial({ color: 0xf2db89, transparent: true, opacity: 0.22, depthWrite: false }));
-      ring.rotation.x = Math.PI / 2; ring.position.set(cx, height(cx, cz) + alt, cz); group.add(ring); rings.push(ring);
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xf2db89, transparent: true, opacity: 0.22, depthWrite: false }));
+      ring.rotation.x = Math.PI / 2; ring.scale.setScalar(t.r); group.add(ring); rings.push({ ring, t, alt: 120 + i * (top - 120) / 5 });
     }
   }
   const pts = [], base = [];
-  for (const t of atmo.thermals) for (let i = 0; i < 60; i++) { const a = i * 2.399, r = t.r * Math.sqrt((i + 0.5) / 60) * 0.7; base.push({ t, ox: Math.cos(a) * r, oz: Math.sin(a) * r, alt: (i / 60) * 1100 }); pts.push(0, 0, 0); }
+  for (const t of atmo.thermals) for (let i = 0; i < 60; i++) { const a = i * 2.399, r = t.r * Math.sqrt((i + 0.5) / 60) * 0.7; base.push({ t, ox: Math.cos(a) * r, oz: Math.sin(a) * r, alt: (i / 60) * top }); pts.push(0, 0, 0); }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   const points = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xf3df95, size: 4, sizeAttenuation: true, transparent: true, opacity: 0.6, depthWrite: false }));
   points.frustumCulled = false; group.add(points);
+  let ringTimer = 0;
   return {
     group, update(visible, dt) {
       group.visible = visible; if (!visible) return;
+      const time = s?.time ?? 0;
+      if ((ringTimer -= dt) <= 0) {
+        ringTimer = 0.5;
+        for (const r of rings) {
+          atmo.phase(r.t, time, ph);
+          const [cx, cz] = atmo.thermalCenter(r.t, r.alt);
+          const on = ph.env > 0.05 && r.alt < ph.top;
+          r.ring.visible = on;
+          if (on) { r.ring.position.set(cx + ph.ox, height(cx, cz) + r.alt, cz + ph.oz); r.ring.material.opacity = 0.08 + 0.18 * Math.min(1, ph.env); }
+        }
+      }
       const a = geo.attributes.position;
+      let lastT = null;
       base.forEach((b, i) => {
-        b.alt += dt * 30; if (b.alt > 1150) b.alt = 20;
+        if (b.t !== lastT) { atmo.phase(b.t, time, ph); lastT = b.t; }
+        b.alt += dt * 30 * Math.max(0.3, ph.env); if (b.alt > Math.min(top, ph.top)) b.alt = 20;
+        if (ph.env <= 0.05) { a.setXYZ(i, 0, -1e5, 0); return; }
         const [cx, cz] = atmo.thermalCenter(b.t, b.alt);
-        a.setXYZ(i, cx + b.ox, height(cx, cz) + b.alt, cz + b.oz);
+        a.setXYZ(i, cx + ph.ox + b.ox, height(cx, cz) + b.alt, cz + ph.oz + b.oz);
       });
       a.needsUpdate = true;
     }
@@ -344,7 +368,11 @@ function frame(now) {
   env.follow(visual.group.position, visual.group.position.y - height(visual.group.position.x, visual.group.position.z), quality);
   scenery.update(camera.position, now / 1000, Math.atan2(atmo.wdx, -atmo.wdz), atmo.windSpeed);
   airfieldProps?.update(now / 1000, Math.atan2(atmo.wdx, -atmo.wdz), atmo.windSpeed);
-  clouds.update(camera.position);
+  clouds.update(camera.position, s.time);
+  // 立体雲（最高画質）も、積雲が育つ・消えるのに合わせて 20 秒ごとに作り直す
+  if (atmoPass?.cloudsOn && clouds.version !== cloudVersion && Math.abs(s.time - cloudWeatherAt) > 20) {
+    cloudVersion = clouds.version; cloudWeatherAt = s.time; atmoPass.setClouds(clouds.centers, env, atmo);
+  }
   thermalVisual.update(settings.guide === '1' && active !== false && $('start').hidden && !tow?.attached && !winch?.attached, paused ? 0 : dt);
   // 地上付近では霞を少し強く（遠景の地平線を自然に）
   sound.update({ running: active && !paused, airspeed: s.ias, beta: s.beta, stall: s.stall, brake: s.brake * (s.onGround ? 0 : 1), winch: winch?.attached ? winch.tension : 0, groundSpeed: s.onGround ? Math.hypot(s.vx, s.vz) : 0, rpm: s.engine.rpm, rolling: s.onGround && Math.hypot(s.vx, s.vz) > 1, te: s.te, cockpit: camMode === 1, varioOn: !s.onGround && !tow?.attached && !winch?.attached });
@@ -534,12 +562,17 @@ function updateHud() {
   if (camMode === 1) cockpits[s.type].update(s, agl, s.y - s.a.gearH - fieldElevation, settings.units);   // 高度計は滑空場の気圧に合わせた QFE
 }
 
+const mapPhase = {};
 function drawMap() {
   const c = mapctx, meta = data.meta, S = 260;
   const mp = (x, z) => [(x - meta.xmin) / meta.size * S, (z - meta.zmin) / meta.size * S];
   c.clearRect(0, 0, S, S); c.drawImage(textures.wide.image, 0, 0, S, S); c.fillStyle = '#102a3040'; c.fillRect(0, 0, S, S);
   if (settings.guide === '1') for (const t of atmo.thermals) {
-    const [x, y] = mp(t.x, t.z); c.strokeStyle = '#e6d88c'; c.fillStyle = '#f3df6f33'; c.beginPath(); c.arc(x, y, t.r / meta.size * S, 0, 6.29); c.fill(); c.stroke();
+    const ph = atmo.phase(t, s?.time ?? 0, mapPhase);
+    if (ph.env <= 0.05) continue;   // 今は止まっている気流は出さない
+    const [x, y] = mp(t.x + ph.ox, t.z + ph.oz); c.globalAlpha = 0.35 + 0.65 * Math.min(1, ph.env);
+    c.strokeStyle = '#e6d88c'; c.fillStyle = '#f3df6f33'; c.beginPath(); c.arc(x, y, Math.max(1.5, t.r / meta.size * S), 0, 6.29); c.fill(); c.stroke();
+    c.globalAlpha = 1;
   }
   c.strokeStyle = '#e9f4cb'; c.lineWidth = 1.5; c.beginPath(); path.forEach((p, i) => { const q = mp(p[0], p[1]); i ? c.lineTo(...q) : c.moveTo(...q); }); c.stroke();
   const [rx, ry] = mp(0, 0); c.save(); c.translate(rx, ry); c.rotate(RUNWAY_HEADING); c.strokeStyle = '#eaffc0'; c.lineWidth = 2; c.strokeRect(-2.5, -750 / meta.size * S, 5, 1500 / meta.size * S); c.restore();
@@ -585,7 +618,7 @@ $('aircraft').onchange = aircraftChanged;
 $('mode').onchange = () => ready && resetFlight(false);
 $('windSpeed').oninput = () => { $('windSpeedOut').textContent = $('windSpeed').value + ' m/s'; };
 $('timeOfDay').oninput = () => { const h = Number($('timeOfDay').value); $('timeOut').textContent = `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; };
-for (const id of ['timeOfDay', 'visibility', 'windDir', 'windSpeed', 'thermals']) $(id).addEventListener('change', () => ready && applyWeather());
+for (const id of ['timeOfDay', 'visibility', 'windDir', 'windSpeed', 'thermals', 'thermalMode']) $(id).addEventListener('change', () => ready && applyWeather());
 $('windSpeed').oninput(); $('timeOfDay').oninput();
 $('quality').onchange = () => { readSettings(); $('fly').textContent = Number(settings.quality) !== quality ? '画質を適用して再読み込み　↻' : 'フライトを始める　↗'; };
 addEventListener('resize', () => {
@@ -596,7 +629,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && act
 // 診断用（開発者ツールから参照）
 window.__sim = () => s && { t: s.time, x: s.x, y: s.y, z: s.z, agl: s.y - height(s.x, s.z) - s.a.gearH, v: s.airspeed, ias: s.ias, beta: s.beta, bank: s.bank, winch: winch && { attached: winch.attached, tension: winch.tension, angle: winch.angle }, te: s.te, onGround: s.onGround, active, paused };
 // 自動テスト・画面確認用（状態の参照と視点の切り替え）
-window.__dbg = { get s() { return s; }, get winch() { return winch; }, get infra() { return infrastructure?.info; }, get infraGroup() { return infrastructure?.group; }, setCam(m) { camMode = m; }, view(from, to, fov) { dbgView = { from, to, fov }; camMode = 9; }, input, get height() { return height; } };
+window.__dbg = { get s() { return s; }, get winch() { return winch; }, get infra() { return infrastructure?.info; }, get infraGroup() { return infrastructure?.group; }, setCam(m) { camMode = m; }, view(from, to, fov) { dbgView = { from, to, fov }; camMode = 9; }, input, get height() { return height; }, get atmo() { return atmo; }, get clouds() { return clouds; } };
 aircraftChanged();
 init();
 requestAnimationFrame(frame);
