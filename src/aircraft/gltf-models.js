@@ -63,20 +63,29 @@ export function makeAircraftFromGLB({ lod0, lod1 }, quality = 2, type = 'glider'
   } else {
     const s = useLod0 ? lod0 : lod1; group.add(s); ctl = collectControls(s);
   }
-  // 内装：胴体の内壁（裏面）・床・パイロット 2 名
-  const im = interiorMaterial();
-  ctl.fuselage?.traverse(o => {
-    if (!o.isMesh || o.material.transparent) return;
-    const g = o.geometry.clone(); g.scale(0.97, 0.97, 0.995);
-    const m = new THREE.Mesh(g, im.shell); m.castShadow = false; m.position.copy(o.position); m.quaternion.copy(o.quaternion);
-    o.parent.add(m);
-  });
-  // 床（胴体より細くして外へ突き出さないように）
-  const [tw, th, tl, tx, ty, tz] = cab.tub;
-  const tub = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tl), im.tub); tub.position.set(tx, ty, tz); group.add(tub);
-  const pilots = cab.pilots.map(p => { const m = pilot(im, ...p); group.add(m); return m; });
+  // 内装：glTF に interior（内壁・座席・パイロット 2 名）があればそれを使い、無い古いモデルではここで作る
+  const named = n => { const out = []; for (const sc of [useLod0 ? lod0 : null, lod1]) sc?.traverse(o => { if (o.name.replace(/_LOD1$/, '') === n) out.push(o); }); return out; };
+  let selfPilot;
+  if (named('interior').length) {
+    // 1 人目（pilot_1）は目の位置に座る本人。cockpit.js は children の 2 番目以降（頭・帽子）を隠す
+    const keep = { visible: true };
+    selfPilot = { children: [keep, ...named('pilot_1').flatMap(p => p.children.filter(c => !/torso/.test(c.name)))] };
+  } else {
+    const im = interiorMaterial();
+    ctl.fuselage?.traverse(o => {
+      if (!o.isMesh || o.material.transparent) return;
+      const g = o.geometry.clone(); g.scale(0.97, 0.97, 0.995);
+      const m = new THREE.Mesh(g, im.shell); m.castShadow = false; m.position.copy(o.position); m.quaternion.copy(o.quaternion);
+      o.parent.add(m);
+    });
+    // 床（胴体より細くして外へ突き出さないように）
+    const [tw, th, tl, tx, ty, tz] = cab.tub;
+    const tub = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tl), im.tub); tub.position.set(tx, ty, tz); group.add(tub);
+    const pilots = cab.pilots.map(p => { const m = pilot(im, ...p); group.add(m); return m; });
+    selfPilot = pilots[0];
+  }
   // 1 人目は目の位置に座る本人。コックピット視点では隠す（頭の内側が画面をふさぐため）
-  const parts = { ailerons: ctl.ailerons, brakes: ctl.brakes, wheels: ctl.wheels, eye: new THREE.Vector3(...cab.eye), selfPilot: pilots[0] };
+  const parts = { ailerons: ctl.ailerons, brakes: ctl.brakes, wheels: ctl.wheels, eye: new THREE.Vector3(...cab.eye), selfPilot };
   if (ctl.eye) parts.eye.copy(ctl.eye.position);
   parts.panel = new THREE.Group(); parts.panel.position.copy(ctl.panel ? ctl.panel.position : new THREE.Vector3(...cab.panel)); group.add(parts.panel);
   // プロペラの回転円（高回転で羽根の代わりに薄い円盤を見せる）
