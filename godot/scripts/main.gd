@@ -276,6 +276,8 @@ func _update_guide() -> void:
 # ---------------- フライト ----------------
 
 func reset_flight(fly: bool) -> void:
+	for k in models:
+		models[k]._flex_started = false   # 主翼のしなりを新しい状態からやり直す
 	_apply_weather()
 	var type: String = settings.aircraft
 	var mode: String = settings.mode
@@ -514,6 +516,7 @@ func _process(dt: float) -> void:
 		plane.apply(s, 0.0 if paused else dt)
 		for k in cockpits:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
+			models[k].set_cockpit_view(cam_mode == 1)
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0

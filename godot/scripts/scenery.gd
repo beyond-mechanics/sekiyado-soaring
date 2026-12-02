@@ -53,6 +53,11 @@ func _fix_materials(mesh: Mesh) -> void:
 		var mat := mesh.surface_get_material(i)
 		if not (mat is BaseMaterial3D):
 			continue
+		var bm0 := mat as BaseMaterial3D
+		# 川面（Electron 版では半透明 0.9 の水の材質）：空を映す水のシェーダーに置き換える
+		if bm0.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and bm0.albedo_texture == null and absf(bm0.albedo_color.a - 0.9) < 0.02:
+			mesh.surface_set_material(i, _water())
+			continue
 		if not _fixed.has(mat):
 			var m := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
 			var arr := mesh.surface_get_arrays(i) if mesh is ArrayMesh else []
