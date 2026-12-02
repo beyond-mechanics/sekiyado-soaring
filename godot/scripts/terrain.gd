@@ -144,7 +144,10 @@ func build(quality: int) -> void:
 	var photo_mat := func(tex_file: String) -> ShaderMaterial:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/ground.gdshader")
-		m.set_shader_parameter("photo", load(DATA + tex_file))
+		var tex: Texture2D = load(DATA + tex_file)
+		m.set_shader_parameter("photo", tex)
+		m.set_shader_parameter("photo_texel", Vector2(1.0 / tex.get_width(), 1.0 / tex.get_height()))
+		m.set_shader_parameter("relief", 1.0 if quality >= 1 else 0.0)
 		m.set_shader_parameter("grain", _grain_texture())
 		if pbr.size() > 0:
 			for k in pbr:
