@@ -33,8 +33,9 @@ var line_mesh: ImmediateMesh
 var camera: Camera3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
-var thermal_guide: Node3D
-var guide_rings := []
+var thermal_guide: ThermalGuide
+var mini_map: MiniMap
+var thermal_panel: Label
 
 var active := false
 var paused := false
@@ -216,7 +217,7 @@ func _build_props() -> void:
 	lm.material_override = lmat
 	lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(lm)
-	thermal_guide = Node3D.new()
+	thermal_guide = ThermalGuide.new()
 	thermal_guide.name = "ThermalGuide"
 	add_child(thermal_guide)
 
@@ -233,44 +234,13 @@ func _apply_weather() -> void:
 	_set_sun(settings.hour)
 	clouds.build(atmo, height, settings.quality, sun.global_transform.basis.z)
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
-	# 上昇気流のガイド（輪）
-	for c in thermal_guide.get_children():
-		c.queue_free()
-	guide_rings.clear()
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.95, 0.86, 0.54, 0.3)
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var top := atmo.cloud_base * 0.85
-	for t in atmo.thermals:
-		for i in 5:
-			var ring := MeshInstance3D.new()
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.985
-			tm.outer_radius = 1.0
-			tm.rings = 48
-			tm.ring_segments = 3
-			tm.material = mat
-			ring.mesh = tm
-			ring.scale = Vector3(t.r * 0.6, 4.0, t.r * 0.6)
-			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			thermal_guide.add_child(ring)
-			guide_rings.append({"node": ring, "t": t, "alt": 120.0 + i * (top - 120.0) / 4.0})
+	thermal_guide.build(atmo, height)
+	mini_map.atmo = atmo
 
 
-func _update_guide() -> void:
+func _update_guide(dt: float) -> void:
 	thermal_guide.visible = settings.guide and active and (tow == null or not tow.attached) and (winch == null or not winch.attached)
-	if not thermal_guide.visible:
-		return
-	var ph := Atmo.Phase.new()
-	for r in guide_rings:
-		atmo.phase(r.t, s.time, ph)
-		var c := atmo.thermal_center(r.t, r.alt)
-		var on: bool = ph.env > 0.05 and r.alt < ph.top
-		r.node.visible = on
-		if on:
-			r.node.position = Vector3(c.x + ph.ox, terrain.height(c.x, c.y) + r.alt, c.y + ph.oz)
+	thermal_guide.update(s.time, 0.0 if paused else dt)
 
 
 # ---------------- フライト ----------------
@@ -331,6 +301,10 @@ func reset_flight(fly: bool) -> void:
 	menu.visible = not fly
 	hud.visible = fly
 	hud_right.visible = fly
+	mini_map.visible = fly
+	thermal_panel.visible = fly
+	mini_map.s = s
+	mini_map.reset_path()
 
 
 func _physics_process(dt: float) -> void:
@@ -431,6 +405,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_H:
 			hud.visible = not hud.visible
 			hud_right.visible = hud.visible
+			mini_map.visible = hud.visible
+			thermal_panel.visible = hud.visible
 		KEY_B:
 			if (tow == null or not tow.attached) and (winch == null or not winch.attached):
 				s.brake = 0.0 if s.brake > 0.0 else 1.0
@@ -533,7 +509,7 @@ func _process(dt: float) -> void:
 			p.rotate_object_local(Vector3.BACK, dt * 50.0)
 	_draw_lines(plane)
 	clouds.update(s.time, dt)
-	_update_guide()
+	_update_guide(dt)
 	_update_hud()
 	if shot_args.has("shot"):
 		_screenshot_tick(dt)
@@ -628,6 +604,21 @@ func _update_hud() -> void:
 	elif tow != null and tow.attached:
 		lines.append("航空機曳航  R で切り離し（対地 30 m 以上）")
 	hud.text = "\n".join(lines)
+	# 上昇気流の表示（src/main.js と同じ言い回し）。曳航中は出さない
+	var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
+	thermal_panel.visible = not hooked
+	if thermal_panel.visible:
+		var inside := s.lift > 0.6
+		var rising := inside and s.te > 0.2
+		var label := "上昇気流：なし" if settings.thermals <= 0.0 else \
+			"上昇気流内 · エンジン併用" if s.type == "dimona" and s.engine_on and inside else \
+			"上昇気流を探そう" if not inside else \
+			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
+		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
+		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "■".repeat(nbar) + "□".repeat(12 - nbar)]
+		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
+	mini_map.show_thermals = settings.guide
+	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
 	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）" if paused else ""]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
@@ -659,6 +650,16 @@ func _build_ui() -> void:
 	hud_right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud_right.size = Vector2(236, 120)
 	root.add_child(hud_right)
+	thermal_panel = hud.duplicate()
+	thermal_panel.add_theme_font_size_override("font_size", 16)
+	thermal_panel.position = Vector2(24, 250)
+	root.add_child(thermal_panel)
+	mini_map = MiniMap.new()
+	mini_map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mini_map.position = Vector2(-304, 140)
+	mini_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_map.setup(load(Terrain.DATA + "terrain_wide.jpg"), terrain.meta_json)
+	root.add_child(mini_map)
 	flash_label = hud.duplicate()
 	flash_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	flash_label.position = Vector2(-300, 80)
