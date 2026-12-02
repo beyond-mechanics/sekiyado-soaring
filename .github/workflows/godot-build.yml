@@ -1,0 +1,67 @@
+# Godot 版を Windows・Mac・Linux 向けに書き出します（Godot の書き出しは Linux の実行環境だけで 3 OS 分作れるので、
+# Mac の課金 10 倍・Windows の 2 倍はかかりません）。費用節約のため PR や push では動きません。
+# Actions タブ → "Godot build" → Run workflow でブランチと対象を選び、完了後に Artifacts からダウンロードします。
+# Mac 版は署名なし（アドホック署名）なので、初回は右クリック →「開く」で起動してください。
+name: Godot build
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: '作る OS'
+        type: choice
+        options: [all, win, mac, linux]
+        default: all
+
+concurrency:
+  group: godot-build-${{ github.ref }}-${{ inputs.platforms }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot と書き出しテンプレートをキャッシュ
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-linux-templates
+      - name: Godot と書き出しテンプレートを取得
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          mkdir -p ~/godot && cd ~/godot
+          curl -sSLo g.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q g.zip && rm g.zip && mv Godot_v*_linux.x86_64 godot
+          curl -sSLo t.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          # 使う 3 OS のテンプレートだけ取り出す（Android・iOS・Web は不要）
+          unzip -q -j t.tpz 'templates/version.txt' 'templates/windows_release_x86_64.exe' 'templates/macos.zip' 'templates/linux_release.x86_64' -d "$dest"
+          rm t.tpz
+      - name: 取り込み（初回のインポート）
+        run: ~/godot/godot --headless --path godot --import || true
+      - name: 書き出し
+        run: |
+          mkdir -p exports/godot/windows exports/godot/macos exports/godot/linux
+          p="${{ inputs.platforms }}"
+          if [ "$p" = all ] || [ "$p" = win ]; then ~/godot/godot --headless --path godot --export-release "Windows Desktop"; fi
+          if [ "$p" = all ] || [ "$p" = mac ]; then ~/godot/godot --headless --path godot --export-release "macOS"; fi
+          if [ "$p" = all ] || [ "$p" = linux ]; then ~/godot/godot --headless --path godot --export-release "Linux"; fi
+          ls -laR exports/godot
+      - uses: actions/upload-artifact@v4
+        if: inputs.platforms == 'all' || inputs.platforms == 'win'
+        with: { name: SekiyadoSoaring-godot-windows, path: exports/godot/windows, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: inputs.platforms == 'all' || inputs.platforms == 'mac'
+        with: { name: SekiyadoSoaring-godot-macos, path: exports/godot/macos, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: inputs.platforms == 'all' || inputs.platforms == 'linux'
+        with: { name: SekiyadoSoaring-godot-linux, path: exports/godot/linux, if-no-files-found: error }

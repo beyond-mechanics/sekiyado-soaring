@@ -1,0 +1,4 @@
+.godot/
+tests/build/
+*.import.tmp
+export/
