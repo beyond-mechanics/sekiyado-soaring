@@ -32,6 +32,8 @@
     </select></label>
     <label>フライト<select id="mode">
       <option value="powered">自力離陸 · エンジンで滑走路から</option>
+      <option value="winch">ウインチ曳航 · 関宿のいつもの発航</option>
+      <option value="winchfail">ウインチ曳航 · 索切れの訓練（高度はランダム）</option>
       <option value="tow">航空機曳航 · 滑走路から離陸</option>
       <option value="free">自由滑空 · 上空600mから</option>
       <option value="approach">着陸アプローチ · RWY 18</option>
@@ -83,7 +85,7 @@
   <section id="thermalHud" class="hudbox"><small>THERMAL / 上昇気流</small><b id="thermalLabel">上昇気流を探そう</b>
     <div class="thermalNumbers"><span>空気の上昇 <strong id="airLift">+0.0</strong> m/s</span><span>総エネルギー昇降 <strong id="netLift">−0.8</strong> m/s</span></div>
     <div class="thermalBar"><i id="thermalFill"></i></div></section>
-  <section id="towHud" class="hudbox" hidden><small>AEROTOW · 自動追従</small><b id="towStage">滑走・加速中</b><span id="towHelp"></span><progress id="towProgress" max="600" value="0"></progress></section>
+  <section id="towHud" class="hudbox" hidden><small id="towTitle">AEROTOW · 自動追従</small><b id="towStage">滑走・加速中</b><span id="towHelp"></span><progress id="towProgress" max="600" value="0"></progress></section>
   <section id="motorHud" class="hudbox" hidden><small>ENGINE · ROTAX 912</small>
     <div class="motorRow"><b id="engineState">OFF</b><span id="rpm">0 rpm</span></div>
     <div class="throttleBar"><i id="throttleFill"></i></div><span class="sub">スロットル <output id="throttleValue">0%</output> · E 始動/停止 · W/S 出力</span></section>
@@ -109,11 +111,11 @@
   <table class="keys">
     <tr><td>← →</td><td>エルロン（バンク）。地上ではラダー／前輪操向</td></tr>
     <tr><td>↑ ↓</td><td>昇降舵。↓で機首上げ（迎角が増え、速度が落ちる）。離すとトリム速度へ戻ります</td></tr>
-    <tr><td>Z / X</td><td>ラダー（旋回の微調整・地上の方向修正）</td></tr>
+    <tr><td>Z / X</td><td>ラダー。旋回に入るときは補助翼と同じ向きに踏み、ヨーストリング（赤い毛糸）が真っすぐ、HUD の滑り計のボールが中央になるように合わせます</td></tr>
     <tr><td>[ ]</td><td>トリム速度を下げる／上げる（5 km/h刻み）</td></tr>
     <tr><td>B</td><td>エアブレーキ（スポイラー）＋車輪ブレーキ</td></tr>
     <tr><td>E · W / S</td><td>エンジン始動／停止 · スロットル増減（モーターグライダー）</td></tr>
-    <tr><td>R</td><td>曳航索の切り離し</td></tr>
+    <tr><td>R</td><td>曳航索の切り離し（ウインチ曳航ではいつでも離脱）</td></tr>
     <tr><td>C</td><td>視点切替：追尾 → コックピット → 外部（マウスで回転） → 地上</td></tr>
     <tr><td>右ドラッグ / ホイール</td><td>視点を見回す / ズーム。ダブルクリックで正面に戻す</td></tr>
     <tr><td>H</td><td>HUD 表示切替</td></tr>
@@ -126,7 +128,7 @@
   <p>揚力係数・抗力極曲線・機体重量・翼面積から力を計算する質点モデルです。スティックは迎角を指示し、手を離すとトリム速度に戻ります。失速、バンク時の沈下増加、高度による風速変化、乱気流、上昇気流の周囲の下降気流、風による上昇気流の傾きを再現します。昇降計は総エネルギー補正（TE）付きで、機首の上げ下げだけでは反応しにくくなっています。</p>
   <p>簡易化した飛行モデル・近似3Dモデルです。<strong>実機訓練や航法には使用できません。</strong></p>
   <h3>出典</h3>
-  <p>国土地理院 地理院タイル（全国最新写真・DEM5A・DEM10B）を加工。遠景の標高は AWS Terrain Tiles（Mapzen terrarium、SRTM・GMTED 等に由来）を加工。建物・道路・土地利用は © OpenStreetMap contributors（ODbL 1.0）。関宿滑空場「ご利用の手引き」を参考。Three.js（MIT License）。</p>
+  <p>国土地理院 地理院タイル（全国最新写真・DEM5A・DEM10B）を加工。遠景の標高は AWS Terrain Tiles（Mapzen terrarium、SRTM・GMTED 等に由来）を加工。建物・道路・土地利用は © OpenStreetMap contributors（ODbL 1.0）。遠景の土地被覆は © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium（CC BY 4.0）を加工。関宿滑空場「ご利用の手引き」を参考。Three.js（MIT License）。</p>
   <p class="dim" id="terrainInfo"></p>
 </dialog>
 <script src="renderer.js"></script>

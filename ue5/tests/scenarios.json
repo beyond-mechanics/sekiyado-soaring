@@ -38,6 +38,16 @@
       "start": { "onGround": true },
       "atmo": { "windSpeed": 4, "windFrom": 330, "thermalScale": 1, "turbulence": 0.5, "cloudBase": 1350 },
       "assist": false,
-      "segs": [ { "t": 0 }, { "t": 112, "roll": 0.4 }, { "t": 114, "roll": 0 } ] }
+      "segs": [ { "t": 0 }, { "t": 112, "roll": 0.4 }, { "t": 114, "roll": 0 } ] },
+    { "name": "winch_assist", "aircraft": "glider", "mode": "winch", "duration": 80,
+      "start": { "onGround": true },
+      "atmo": { "windSpeed": 4, "windFrom": 170, "thermalScale": 1, "turbulence": 0.4, "cloudBase": 1350 },
+      "assist": true,
+      "segs": [ { "t": 0 }, { "t": 60, "roll": 0.4 }, { "t": 63, "roll": 0 } ] },
+    { "name": "winch_manual_release", "aircraft": "glider", "mode": "winch", "duration": 60, "release": 30,
+      "start": { "onGround": true },
+      "atmo": { "windSpeed": 2, "windFrom": 200, "thermalScale": 0, "turbulence": 0.3, "cloudBase": 1350 },
+      "assist": false,
+      "segs": [ { "t": 0 }, { "t": 4, "pitch": 0.2 }, { "t": 7, "pitch": 0.45 }, { "t": 30, "pitch": -0.2 }, { "t": 33, "pitch": 0, "roll": -0.3, "yaw": -0.3 }, { "t": 36, "roll": 0, "yaw": 0 } ] }
   ]
 }

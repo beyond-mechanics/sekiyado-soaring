@@ -55,6 +55,11 @@ const query = `[out:json][timeout:180][bbox:${bbox}];
   way["man_made"~"^(embankment|dyke)$"];
   way["barrier"="hedge"];
   node["natural"="tree"];
+  way["power"="line"];
+  node["power"="tower"];
+  way["railway"~"^(rail|light_rail|narrow_gauge)$"];
+  node["man_made"~"^(chimney|tower|water_tower|mast|communications_tower)$"];
+  way["man_made"~"^(chimney|tower|water_tower|mast|communications_tower)$"];
 );
 out body;
 >;
@@ -116,8 +121,10 @@ function outerRings(rel) {
 const out = {
   source: '© OpenStreetMap contributors (ODbL 1.0) https://www.openstreetmap.org/copyright',
   fetchedAt: new Date().toISOString(), bbox, axes: 'x=east, z=south [m], origin = runway centre',
-  buildings: [], roads: [], areas: [], waterways: [], lines: [], trees: []
+  buildings: [], roads: [], areas: [], waterways: [], lines: [], trees: [],
+  power: [], towers: [], railways: [], structures: []
 };
+const STRUCT = /^(chimney|tower|water_tower|mast|communications_tower)$/;
 const areaKind = t => t.landuse || (t.natural && `natural:${t.natural}`) || (t.leisure && `leisure:${t.leisure}`) || (t.aeroway && `aeroway:${t.aeroway}`);
 
 function addPolygon(t, pts, id) {
@@ -134,6 +141,14 @@ function addPolygon(t, pts, id) {
 for (const w of ways.values()) {
   const t = w.tags; if (!t) continue;
   const pts = wayPts(w); if (pts.length < 2) continue;
+  if (t.power === 'line') { out.power.push({ id: w.id, voltage: num(String(t.voltage ?? '').split(';')[0]), cables: num(String(t.cables ?? '').split(';')[0]), pts }); continue; }
+  if (t.railway) { out.railways.push({ id: w.id, kind: t.railway, bridge: t.bridge === 'yes', tunnel: t.tunnel === 'yes', tracks: num(t.tracks), electrified: t.electrified && t.electrified !== 'no', pts }); continue; }
+  if (STRUCT.test(t.man_made || '')) {
+    const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]);
+    const r = Math.max(...pts.map(p => Math.hypot(p[0] - c[0], p[1] - c[1])));
+    out.structures.push({ id: w.id, kind: t.man_made, pt: c.map(v => Math.round(v * 10) / 10), radius: Math.round(r * 10) / 10, height: num(t.height), name: t.name });
+    if (!t.building) continue;
+  }
   if (closed(w) && (t.building || (areaKind(t) && !t.highway && !t.waterway))) addPolygon(t, pts, w.id);
   else if (t.highway) out.roads.push({ id: w.id, kind: t.highway, surface: t.surface, lanes: num(t.lanes), width: num(t.width), bridge: t.bridge === 'yes', pts });
   else if (t.waterway) out.waterways.push({ id: w.id, kind: t.waterway, width: num(t.width), pts });
@@ -142,6 +157,8 @@ for (const w of ways.values()) {
 }
 for (const e of osm.elements) {
   if (e.type === 'relation' && e.tags) for (const r of outerRings(e)) addPolygon(e.tags, r.nodes.map(id => nodes.get(id)).filter(Boolean).map(n => toLocal(n.lat, n.lon)), e.id);
+  if (e.type === 'node' && e.tags?.power === 'tower') out.towers.push({ id: e.id, pt: toLocal(e.lat, e.lon), height: num(e.tags.height) });
+  if (e.type === 'node' && STRUCT.test(e.tags?.man_made || '')) out.structures.push({ id: e.id, kind: e.tags.man_made, pt: toLocal(e.lat, e.lon), height: num(e.tags.height), name: e.tags.name });
   if (e.type === 'node' && e.tags?.natural === 'tree') out.trees.push({ id: e.id, pt: toLocal(e.lat, e.lon), height: num(e.tags.height) });
 }
 

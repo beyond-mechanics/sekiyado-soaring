@@ -8,6 +8,8 @@ import { AtmospherePass } from './world/atmospherePass.js';
 import { Atmosphere } from './sim/atmosphere.js';
 import { AIRCRAFT, RUNWAY_HEADING, TAKEOFF_HEADING, createState, launch, stepFlight, runwayCoords, clampTrim } from './sim/flight.js';
 import { createTow, stepTow, releaseTow, stepDeparture } from './sim/tow.js';
+import { WINCH, createWinch, stepWinch, releaseWinch, winchPitchBias, winchAssistPitch } from './sim/winch.js';
+import { buildInfrastructure } from './world/infrastructure.js';
 import { Environment } from './world/sky.js';
 import { loadTerrainData, makeHeight, makeDetailTexture, buildLocalTerrain, buildFarTerrain } from './world/terrain.js';
 import { loadGroundDetail } from './world/ground.js';
@@ -21,7 +23,7 @@ import { Input } from './input.js';
 import { makeAudio } from './audio.js';
 import { FlightRecorder } from './sim/recorder.js';
 
-const APP_VERSION = '5.1.0';
+const APP_VERSION = '5.3.0-beta.1';
 
 const $ = id => document.getElementById(id);
 
@@ -66,7 +68,9 @@ if (quality >= 2) {
 
 // ---------- 状態 ----------
 let data, height = () => 10, textures, scenery, clouds, atmo, models = {}, cockpits = {}, ready = false;
-let airfieldProps = null;
+let airfieldProps = null, infrastructure = null, fieldElevation = 0;
+let winch = null, winchModel = null, cableLine = null, cableBreakAt = -1;
+const winchForce = { x: 0, y: 0, z: 0 };
 let s = null, plane = null, tow = null, towModel = null, ropeLine = null, thermalVisual = null;
 let active = false, paused = false, camMode = 0, hudOn = true, path = [], last = 0, uiTime = 0, trailTime = 0, releaseMsg = 0, resultShown = false;
 const CAM_NAMES = ['追尾', 'コックピット', '外部', '地上'];
@@ -85,7 +89,7 @@ async function init() {
   try {
     data = await loadTerrainData(progress);
     if (data.hires?.detail) Object.assign(data.detail, data.hires.detail);
-    height = makeHeight(data);
+    height = makeHeight(data); fieldElevation = height(0, 0);
     progress(0.25, '航空写真');
     textures = { wide: await loadTexture('data/' + (data.hires?.wide?.file || 'terrain_wide.jpg')) };
     if (data.hires?.chunks?.length) {
@@ -105,6 +109,9 @@ async function init() {
     buildFarTerrain(scene, data, renderer, quality);
     progress(0.72, '樹木と建物（航空写真から検出）'); await tick();
     scenery = buildScenery(scene, data, textures, height, quality, env);
+    progress(0.8, '送電線・橋・目印の建物'); await tick();
+    try { infrastructure = buildInfrastructure(scene, data, height, quality, scenery.water); console.info('人工物', infrastructure.info); }
+    catch (e) { console.warn('送電線・橋などを作れませんでした', e); }
     progress(0.86, '機体'); await tick();
     // 機体は Blender 製モデル（assets/data/models、blender/ で再生成）。読めなければ従来の近似形状
     const loadLods = name => Promise.all([quality > 0 ? loadGLB(`data/models/${name}.glb`) : null, loadGLB(`data/models/${name}_lod1.glb`)])
@@ -119,6 +126,9 @@ async function init() {
     scene.add(towModel.group); towModel.group.visible = false;
     ropeLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 20 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: 0xffe9b0 }));
     ropeLine.frustumCulled = false; ropeLine.visible = false; scene.add(ropeLine);
+    cableLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 32 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: 0xe8e2cf }));
+    cableLine.frustumCulled = false; cableLine.visible = false; scene.add(cableLine);
+    winchModel = makeWinchTruck(); winchModel.visible = false; scene.add(winchModel);
     progress(0.95, '空と雲');
     applyWeather();
     ready = true;
@@ -129,6 +139,18 @@ async function init() {
     $('terrainInfo').textContent = `滑走路周辺 約${(data.detail.width / 1000).toFixed(1)}×${(data.detail.depth / 1000).toFixed(1)} km は約${px.toFixed(2)} m/画素の航空写真と DEM5 標高、約 ${(data.meta.size / 1000).toFixed(1)} km 四方は広域写真、さらに約 300 km 四方の遠景標高（地球の丸みを反映）を表示しています。樹木は航空写真の色から自動推定した近似配置です。`;
     resetFlight(false);
   } catch (e) { console.error(e); $('loadText').textContent = '地形データを読み込めませんでした：' + e.message; }
+}
+
+// ウインチ車（トラックの荷台に 2 本ドラムのウインチ）。形は一般的な曳航用ウインチを簡略化
+function makeWinchTruck() {
+  const g = new THREE.Group(), m = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.2 });
+  const box = (w, h, d, x, y, z, mat) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); return b; };
+  box(2.3, 0.5, 7.5, 0, 0.9, 0, m(0x2b2d2f));                 // 車台
+  box(2.3, 2.0, 1.8, 0, 2.0, 3.0, m(0xd9d4c3));               // 運転台（発航点の反対側）
+  box(2.3, 2.2, 3.6, 0, 2.3, -1.0, m(0xc9a227));              // ウインチ小屋
+  for (const x of [-0.6, 0.6]) { const d = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.5, 18), m(0x55595c)); d.rotation.z = Math.PI / 2; d.position.set(x, 2.0, -3.2); g.add(d); }
+  for (const z of [-2.6, 2.4]) for (const x of [-1.1, 1.1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.35, 16), m(0x1d1e1f)); w.rotation.z = Math.PI / 2; w.position.set(x, 0.5, z); g.add(w); }
+  return g;
 }
 
 // 天候（風・上昇気流・時刻・視程）を反映
@@ -184,7 +206,8 @@ function resetFlight(fly = true) {
   // 離陸・進入は RWY 18（北端から南向き）
   const hs = Math.sin(TAKEOFF_HEADING), hc = Math.cos(TAKEOFF_HEADING);
   let opts;
-  if (mode === 'powered' || mode === 'tow') opts = { x: -hs * 640, z: hc * 640, heading: TAKEOFF_HEADING, onGround: true };
+  const isWinch = mode === 'winch' || mode === 'winchfail';
+  if (mode === 'powered' || mode === 'tow' || isWinch) opts = { x: -hs * 640, z: hc * 640, heading: TAKEOFF_HEADING, onGround: true };
   else if (mode === 'approach') opts = { x: -hs * 1900, z: hc * 1900, heading: TAKEOFF_HEADING };
   else opts = { x: 600, z: 1700, heading: -0.31 };
   const g = height(opts.x, opts.z);
@@ -193,6 +216,10 @@ function resetFlight(fly = true) {
   if (!opts.onGround) { launch(s, mode === 'approach' ? 25 : s.trim); if (type === 'dimona') s.engine.on = false; }
   tow = null;
   if (mode === 'tow') { tow = createTow(height); s.x = tow.x + hs * 55; s.z = tow.z - hc * 55; }
+  // ウインチ曳航：発航点から離陸方向 1100 m にウインチ。索切れ訓練は 40〜150 m のどこかで索が切れる
+  winch = isWinch && type === 'glider' ? createWinch(height, s.x, s.z) : null;
+  cableBreakAt = winch && mode === 'winchfail' ? 40 + Math.random() * 110 : -1;
+  if (winchModel) { winchModel.visible = !!winch; if (winch) { winchModel.position.set(winch.x, height(winch.x, winch.z), winch.z); winchModel.rotation.y = -TAKEOFF_HEADING; } }
   path = []; resultShown = false; releaseMsg = 0;
   active = fly; paused = false;
   recorder.reset(); recorder.setMeta({ settings, atmo, env, version: APP_VERSION });
@@ -201,7 +228,8 @@ function resetFlight(fly = true) {
   $('start').hidden = fly; $('flightUI').hidden = !fly; $('result').hidden = true; $('pauseMenu').hidden = true;
   $('pauseBtn').hidden = !fly; $('menuTopBtn').hidden = !fly; $('recBtn').hidden = !fly; $('clipBtn').hidden = !fly;
   updateRecUi();
-  $('motorHud').hidden = type !== 'dimona'; $('towHud').hidden = !tow; $('thermalHud').hidden = !!tow;
+  $('motorHud').hidden = type !== 'dimona'; $('towHud').hidden = !tow && !winch; $('thermalHud').hidden = !!tow || !!winch;
+  $('towTitle').textContent = winch ? 'WINCH LAUNCH · ウインチ曳航' : 'AEROTOW · 自動追従'; $('towProgress').max = winch ? 450 : 600;
   updateUnits();
   camera.position.set(s.x + 30, s.y + 10, s.z + 50);
 }
@@ -210,11 +238,11 @@ function updateUnits() { const av = settings.units === 'aviation'; $('speedUnit'
 
 function aircraftChanged() {
   const isMotor = $('aircraft').value === 'dimona';
-  for (const o of $('mode').options) { o.disabled = (o.value === 'tow' && isMotor) || (o.value === 'powered' && !isMotor); o.hidden = o.disabled; }
-  if ($('mode').selectedOptions[0]?.disabled) $('mode').value = isMotor ? 'powered' : 'tow';
+  for (const o of $('mode').options) { o.disabled = ((o.value === 'tow' || o.value.startsWith('winch')) && isMotor) || (o.value === 'powered' && !isMotor); o.hidden = o.disabled; }
+  if ($('mode').selectedOptions[0]?.disabled) $('mode').value = isMotor ? 'powered' : 'winch';
   $('aircraftNote').textContent = isMotor
     ? '白×赤ストライプ、機首プロペラ、並列2座のモーターグライダー。エンジンで自力離陸し、上空で停止して滑空もできます。'
-    : '細長い主翼と T 字尾翼の複座練習グライダー。見た目は Duo Discus T（Blender で作ったモデル）。航空機曳航で離陸し、上昇気流を探して飛びます。';
+    : '細長い主翼と T 字尾翼の複座練習グライダー。見た目は Duo Discus T（Blender で作ったモデル）。ウインチ曳航か航空機曳航で離陸し、上昇気流を探して飛びます。';
   if (ready) resetFlight(false);
 }
 
@@ -254,7 +282,14 @@ function frame(now) {
     }
     for (let i = 0; i < steps; i++) {
       if (tow?.attached) { if (stepTow(tow, s, h, height)) detach(true); }
-      else {
+      else if (winch?.attached) {
+        stepWinch(winch, s, h, winchForce);
+        if (!winch.attached) winchReleased('auto');
+        else if (cableBreakAt > 0 && !s.onGround && s.y - winch.y > cableBreakAt) { releaseWinch(winch, s, 'break'); winchReleased('break'); winchForce.x = winchForce.y = winchForce.z = 0; }
+        const assist = settings.assist === '1';
+        const pitch = (assist && Math.abs(input.pitch) < 0.05 ? winchAssistPitch(winch, s) : input.pitch) + winchPitchBias(winch, s);
+        stepFlight(s, { roll: input.roll, pitch, yaw: input.yaw }, h, { atmo, height, ext: winchForce }, assist);
+      } else {
         stepFlight(s, { roll: input.roll, pitch: input.pitch, yaw: input.yaw }, h, { atmo, height }, settings.assist === '1');
         if (tow) stepDeparture(tow, h);
       }
@@ -297,6 +332,7 @@ function frame(now) {
       p.needsUpdate = true;
     }
   } else ropeLine.visible = false;
+  updateCable(visual, paused ? 0 : dt);
 
   if (active && !paused && $('start').hidden) {
     recorder.capture(dt, { camera, camMode, plane: visual.group, state: s, agl: Math.max(0, s.y - height(s.x, s.z) - s.a.gearH), towGroup: towModel.group, towAttached: tow?.attached });
@@ -308,9 +344,9 @@ function frame(now) {
   scenery.update(camera.position, now / 1000, Math.atan2(atmo.wdx, -atmo.wdz), atmo.windSpeed);
   airfieldProps?.update(now / 1000, Math.atan2(atmo.wdx, -atmo.wdz), atmo.windSpeed);
   clouds.update(camera.position);
-  thermalVisual.update(settings.guide === '1' && active !== false && $('start').hidden && !tow?.attached, paused ? 0 : dt);
+  thermalVisual.update(settings.guide === '1' && active !== false && $('start').hidden && !tow?.attached && !winch?.attached, paused ? 0 : dt);
   // 地上付近では霞を少し強く（遠景の地平線を自然に）
-  sound.update({ running: active && !paused, airspeed: s.airspeed, rpm: s.engine.rpm, rolling: s.onGround && Math.hypot(s.vx, s.vz) > 1, te: s.te, cockpit: camMode === 1, varioOn: !s.onGround && !tow?.attached });
+  sound.update({ running: active && !paused, airspeed: s.ias, beta: s.beta, stall: s.stall, brake: s.brake * (s.onGround ? 0 : 1), winch: winch?.attached ? winch.tension : 0, groundSpeed: s.onGround ? Math.hypot(s.vx, s.vz) : 0, rpm: s.engine.rpm, rolling: s.onGround && Math.hypot(s.vx, s.vz) > 1, te: s.te, cockpit: camMode === 1, varioOn: !s.onGround && !tow?.attached && !winch?.attached });
 
   uiTime += dt; if (uiTime > 0.1 && $('start').hidden) { updateHud(); uiTime = 0; }
   camera.near = camAgl > 300 ? 1 : 0.15; camera.updateProjectionMatrix();
@@ -321,6 +357,10 @@ function updateCamera(dt) {
   const L = input.look, g = visual => visual.group;
   const P = plane.group;
   camera.fov = 60 / L.zoom;
+  if (camMode === 9 && dbgView) {
+    // 画面確認用の固定カメラ（window.__dbg.view）
+    camera.position.set(...dbgView.from); camera.up.copy(UP); camera.lookAt(...dbgView.to); camera.fov = dbgView.fov || 50; return;
+  }
   if (camMode === 1) {
     // コックピット
     camera.fov = 72 / L.zoom;
@@ -358,7 +398,7 @@ function handleEvents(ev) {
   if (paused) return;
   if (ev.has('KeyC')) { camMode = (camMode + 1) % 4; input.look.yaw = input.look.pitch = 0; input.look.zoom = 1; flash('視点：' + CAM_NAMES[camMode]); }
   if (ev.has('KeyH')) { hudOn = !hudOn; document.body.classList.toggle('hudoff', !hudOn); }
-  if (ev.has('KeyB') && !tow?.attached) { s.brake = s.brake ? 0 : 1; flash('エアブレーキ ' + (s.brake ? 'ON' : 'OFF')); }
+  if (ev.has('KeyB') && !tow?.attached && !winch?.attached) { s.brake = s.brake ? 0 : 1; flash('エアブレーキ ' + (s.brake ? 'ON' : 'OFF')); }
   if (ev.has('KeyR')) detach(false);
   if (ev.has('KeyE') && s.type === 'dimona') { s.engine.on = !s.engine.on; sound.unlock(); flash('エンジン ' + (s.engine.on ? '始動' : '停止')); }
   if (ev.has('BracketLeft') || ev.has('BracketRight')) { clampTrim(s, s.trim + (ev.has('BracketRight') ? 1.39 : -1.39)); flash(`トリム ${Math.round(s.trim * 3.6)} km/h`); }
@@ -370,10 +410,47 @@ let flashText = '', flashUntil = 0;
 function flash(t) { flashText = t; flashUntil = performance.now() + 1800; }
 
 function detach(auto) {
+  if (winch?.attached && active) { releaseWinch(winch, s, 'pilot'); winchReleased('pilot'); return; }
   if (!tow?.attached || !active) return;
   if (!releaseTow(tow, s, height)) { if (!auto) flash('高度 30 m 以上で切り離せます'); return; }
   s.trim = AIRCRAFT[s.type].trim; s.alpha = 0.05; releaseMsg = s.time + 6;
   $('towHud').hidden = true; $('thermalHud').hidden = false;
+}
+
+// ウインチの索が外れた・切れたとき
+function winchReleased(reason) {
+  sound.clunk?.(reason === 'break' ? 1 : 0.6);
+  $('towHud').hidden = true; $('thermalHud').hidden = false;
+  releaseMsg = s.time + 7; winchMsg = reason;
+}
+let winchMsg = '', dbgView = null;
+
+// ウインチの索：張っているときはほぼ直線、緩むと垂れる。外れた後は小さな落下傘で降りながら巻き取られる
+function updateCable(visual, dt) {
+  if (!cableLine) return;
+  if (winch && !winch.attached && winch.releaseTime >= 0) winch.fallT = (winch.fallT || 0) + dt;
+  const show = !!winch && $('start').hidden && (winch.attached || (winch.releaseTime >= 0 && winch.fallT < 25));
+  cableLine.visible = show;
+  if (!show) return;
+  const p = cableLine.geometry.attributes.position, wx = winch.x, wy = winch.y, wz = winch.z;
+  let ex, ey, ez, sag;
+  if (winch.attached) {
+    const hook = v3.set(0, -WINCH.hookUp, -0.4).applyQuaternion(visual.group.quaternion).add(visual.group.position);
+    ex = hook.x; ey = hook.y; ez = hook.z;
+    sag = Math.hypot(ex - wx, ez - wz) * 0.02 * (1 - Math.min(1, winch.tension / (s.a.mass * 9.81)) * 0.8) + 0.3;
+  } else {
+    // 落下傘で毎秒 5 m ほど降りながら、ウインチが 20 秒ほどで巻き取る
+    const t = winch.fallT, k = Math.min(1, t / 20);
+    ex = winch.releaseX + (wx - winch.releaseX) * k; ez = winch.releaseZ + (wz - winch.releaseZ) * k;
+    ey = Math.max(height(ex, ez) + 0.3, winch.releaseY - t * 5);
+    sag = Math.hypot(ex - wx, ez - wz) * 0.06 + 1;
+  }
+  for (let i = 0; i < 32; i++) {
+    const f = i / 31, x = wx + (ex - wx) * f, z = wz + (ez - wz) * f;
+    const y = Math.max(height(x, z) + 0.05, wy + (ey - wy) * f - Math.sin(f * Math.PI) * sag);
+    p.setXYZ(i, x, y, z);
+  }
+  p.needsUpdate = true;
 }
 
 // ---------- フライト録画（Blender・動画化用の軌道 JSON） ----------
@@ -407,7 +484,7 @@ const mapctx = $('map').getContext('2d'), actx = $('attitude').getContext('2d');
 function updateHud() {
   const av = settings.units === 'aviation';
   const agl = Math.max(0, s.y - height(s.x, s.z) - s.a.gearH);
-  $('speed').textContent = Math.round(av ? s.airspeed * 1.944 : s.airspeed * 3.6);
+  $('speed').textContent = Math.round(av ? s.ias * 1.944 : s.ias * 3.6);   // 速度計は指示対気速度（IAS）
   $('alt').textContent = Math.round(av ? agl * 3.281 : agl);
   $('vario').textContent = (s.te >= 0 ? '+' : '') + s.te.toFixed(1);
   $('vario').style.color = s.te > 0.2 ? '#dbed97' : s.te < -2 ? '#f0b39a' : '';
@@ -426,6 +503,12 @@ function updateHud() {
     $('throttleValue').textContent = Math.round(e.throttle * 100) + '%'; $('throttleFill').style.width = e.throttle * 100 + '%';
     $('motorHud').classList.toggle('on', e.on);
   }
+  if (winch?.attached) {
+    const deg = Math.round(winch.angle * 57.3), kmh = Math.round(s.ias * 3.6);
+    $('towStage').textContent = s.onGround ? '地上滑走 · 索を巻き取り中' : agl < 30 ? '離陸 — 急に引き起こさない' : deg < 50 ? `上昇中 · ${Math.round(agl)} m · 索角 ${deg}°` : `上昇の終わり · 索角 ${deg}°`;
+    $('towHelp').textContent = `張力 ${(winch.tension / 1000).toFixed(1)} kN · ${kmh} km/h（目安 95〜115、最大 150）` + (settings.assist === '1' ? ' · アシストが上昇姿勢を作ります' : ' · ↓ で上昇姿勢へ') + ' · R で離脱';
+    $('towProgress').value = agl;
+  }
   if (tow?.attached) {
     $('towStage').textContent = !tow.airborne ? '滑走・加速中' : agl < 30 ? '離陸 — 初期上昇' : '曳航上昇 · ' + Math.round(agl) + ' m';
     $('towHelp').textContent = agl < 30 ? '自動追従中 · 高度 30 m から索を切り離せます' : 'R キー／ボタンで切り離し · 600 m で自動切り離し';
@@ -435,15 +518,18 @@ function updateHud() {
   let note = '';
   if (performance.now() < flashUntil) note = flashText;
   else if (tow?.attached) note = '曳航機に自動追従中 · R で索を切り離し';
-  else if (s.time < releaseMsg) note = '索を切り離しました — 右へ旋回して曳航機から離れましょう';
+  else if (winch?.attached && s.ias * 3.6 > 150) note = 'ウインチ曳航の最大速度を超えています — 機首を上げて減速、または R で離脱';
+  else if (s.time < releaseMsg && winchMsg === 'break') note = '索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断';
+  else if (s.time < releaseMsg && winchMsg) note = '索が外れました — 機首を下げて巡航速度へ（索はウインチが巻き取ります）';
+  else if (s.time < releaseMsg && !winch) note = '索を切り離しました — 右へ旋回して曳航機から離れましょう';
   else if (s.type === 'dimona' && s.onGround && !s.hasFlown) note = !s.engine.on ? 'E キーでエンジン始動 → W でスロットル 100%' : s.airspeed < 20 ? '加速中 — 75 km/h を超えたら ↓ で機首上げ' : '↓ を押して機首を上げ、離陸';
   else if (s.stall > 0.1) note = '失速 — ↑ で機首を下げて速度を回復';
-  else if (s.airspeed > s.a.vne * 0.9) note = '超過禁止速度に接近 — 機首を上げて減速';
+  else if (s.ias > s.a.vne * 0.9) note = '超過禁止速度に接近 — 機首を上げて減速';
   else if (s.brake && !s.onGround) note = 'エアブレーキ展開中';
   $('notice').textContent = note;
   $('statusLine').textContent = `視点：${CAM_NAMES[camMode]} [C] · 風 ${settings.windSpeed} m/s · ${input.padName ? '🎮 ' + input.padName.slice(0, 32) : 'キーボード'}`;
   drawMap(); drawAttitude();
-  if (camMode === 1) cockpits[s.type].update(s, agl, agl, settings.units);
+  if (camMode === 1) cockpits[s.type].update(s, agl, s.y - s.a.gearH - fieldElevation, settings.units);   // 高度計は滑空場の気圧に合わせた QFE
 }
 
 function drawMap() {
@@ -473,6 +559,11 @@ function drawAttitude() {
   c.save(); c.translate(60, 60); c.strokeStyle = '#ffffffaa'; c.lineWidth = 1.5;
   for (const a of [-60, -45, -30, -15, 0, 15, 30, 45, 60]) { c.save(); c.rotate(a * Math.PI / 180); c.beginPath(); c.moveTo(0, -54); c.lineTo(0, a % 30 ? -49 : -45); c.stroke(); c.restore(); }
   c.rotate(-s.bank); c.fillStyle = '#f5d76e'; c.beginPath(); c.moveTo(0, -44); c.lineTo(-5, -36); c.lineTo(5, -36); c.closePath(); c.fill(); c.restore();
+  // 滑り計（ボール）：横滑りの反対側へ転がる。ボールのある側のラダーを踏むと釣り合う
+  c.fillStyle = '#0c1416cc'; c.beginPath(); c.roundRect(34, 98, 52, 12, 6); c.fill();
+  c.strokeStyle = '#ffffff88'; c.lineWidth = 1; c.beginPath(); c.moveTo(54, 98); c.lineTo(54, 110); c.moveTo(66, 98); c.lineTo(66, 110); c.stroke();
+  const bx = 60 + Math.max(-20, Math.min(20, -s.beta * 220));
+  c.fillStyle = '#f2f2ea'; c.beginPath(); c.arc(bx, 104, 4.5, 0, 6.29); c.fill();
 }
 
 // ---------- UI イベント ----------
@@ -501,7 +592,9 @@ addEventListener('resize', () => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && active) setPause(true); });
 // 診断用（開発者ツールから参照）
-window.__sim = () => s && { t: s.time, x: s.x, y: s.y, z: s.z, agl: s.y - height(s.x, s.z) - s.a.gearH, v: s.airspeed, te: s.te, onGround: s.onGround, active, paused };
+window.__sim = () => s && { t: s.time, x: s.x, y: s.y, z: s.z, agl: s.y - height(s.x, s.z) - s.a.gearH, v: s.airspeed, ias: s.ias, beta: s.beta, bank: s.bank, winch: winch && { attached: winch.attached, tension: winch.tension, angle: winch.angle }, te: s.te, onGround: s.onGround, active, paused };
+// 自動テスト・画面確認用（状態の参照と視点の切り替え）
+window.__dbg = { get s() { return s; }, get winch() { return winch; }, get infra() { return infrastructure?.info; }, get infraGroup() { return infrastructure?.group; }, setCam(m) { camMode = m; }, view(from, to, fov) { dbgView = { from, to, fov }; camMode = 9; }, input, get height() { return height; } };
 aircraftChanged();
 init();
 requestAnimationFrame(frame);

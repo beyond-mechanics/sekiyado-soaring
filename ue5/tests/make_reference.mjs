@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { AIRCRAFT, createState, launch, stepFlight, clampTrim } from '../../src/sim/flight.js';
 import { Atmosphere } from '../../src/sim/atmosphere.js';
 import { createTow, stepTow, releaseTow } from '../../src/sim/tow.js';
+import { createWinch, stepWinch, releaseWinch, winchPitchBias, winchAssistPitch } from '../../src/sim/winch.js';
+import { TAKEOFF_HEADING } from '../../src/sim/flight.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] || path.join(HERE, 'reference'));
@@ -26,8 +28,14 @@ for (const sc of spec.scenarios) {
   const dt = spec.dt, steps = Math.round(sc.duration / dt);
   const atmo = new Atmosphere(sc.atmo);
   const a = AIRCRAFT[sc.aircraft];
-  let s, tow = null;
-  if (sc.mode === 'tow') {
+  let s, tow = null, winch = null;
+  const ext = { x: 0, y: 0, z: 0 };
+  if (sc.mode === 'winch') {
+    // 発航点：RWY 18 の北端（main.js と同じ）
+    const x = -Math.sin(TAKEOFF_HEADING) * 640, z = Math.cos(TAKEOFF_HEADING) * 640;
+    s = createState(sc.aircraft, { x, y: testHeight(x, z) + a.gearH, z, heading: TAKEOFF_HEADING, onGround: true });
+    winch = createWinch(testHeight, x, z);
+  } else if (sc.mode === 'tow') {
     tow = createTow(testHeight);
     const x = tow.x + Math.sin(tow.heading) * -55, z = tow.z - Math.cos(tow.heading) * -55;
     s = createState(sc.aircraft, { x, y: testHeight(x, z) + a.gearH, z, heading: tow.heading, onGround: true });
@@ -62,8 +70,13 @@ for (const sc of spec.scenarios) {
     if (tow && tow.attached) {
       if (sc.release >= 0 && tNow >= sc.release - 1e-9) releaseTow(tow, s, testHeight);
     }
+    if (winch && winch.attached && sc.release >= 0 && tNow >= sc.release - 1e-9) releaseWinch(winch, s, 'pilot');
     if (tow && tow.attached) stepTow(tow, s, dt, testHeight);
-    else stepFlight(s, input, dt, { atmo, height: testHeight }, sc.assist);
+    else if (winch && winch.attached) {
+      stepWinch(winch, s, dt, ext);
+      const pitch = (sc.assist ? winchAssistPitch(winch, s) : input.pitch) + winchPitchBias(winch, s);
+      stepFlight(s, { roll: input.roll, pitch, yaw: input.yaw }, dt, { atmo, height: testHeight, ext }, sc.assist);
+    } else stepFlight(s, input, dt, { atmo, height: testHeight }, sc.assist);
     if ((i + 1) % spec.sampleEvery === 0) sample();
   }
   fs.writeFileSync(path.join(OUT, `${sc.name}.scn`), lines.join('\n') + '\n');

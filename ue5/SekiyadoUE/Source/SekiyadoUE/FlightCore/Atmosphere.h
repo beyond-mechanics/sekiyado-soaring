@@ -15,7 +15,7 @@ struct AtmosphereSettings {
   double cloudBase = 1350;   // m
 };
 
-struct WindSample { double x = 0, y = 0, z = 0, lift = 0; };
+struct WindSample { double x = 0, y = 0, z = 0, lift = 0, roll = 0; };
 
 class Atmosphere {
  public:

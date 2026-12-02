@@ -40,8 +40,8 @@ struct Touchdown {
 struct FlightState {
   const AircraftParams* a = nullptr;
   double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
-  double heading = 0, bank = 0, pitch = 0, alpha = 0, beta = 0;
-  double airspeed = 0;
+  double heading = 0, bank = 0, pitch = 0, alpha = 0, beta = 0, p = 0;   // p：ロール速度 [rad/s]
+  double airspeed = 0, ias = 0;   // 真対気速度と指示対気速度 [m/s]
   bool onGround = false, hasFlown = false;
   double trim = 0, brake = 0, stall = 0, te = 0, teRaw = 0, lift = 0, g = 1;
   EngineState engine;
@@ -52,6 +52,7 @@ struct FlightState {
 };
 
 struct ControlInput { double roll = 0, pitch = 0, yaw = 0; };   // -1..1
+struct Force { double x = 0, y = 0, z = 0; };   // 外力 [N]（ウインチの索の張力など）
 
 // 地面の標高 [m] を返す関数。UE では Landscape へのライントレース、テストでは解析関数。
 using HeightFn = std::function<double(double x, double z)>;
@@ -59,7 +60,8 @@ using HeightFn = std::function<double(double x, double z)>;
 FlightState CreateState(const AircraftParams& a, double x, double y, double z, double heading, bool onGround);
 void Launch(FlightState& s, double speed);   // 空中スタート
 double TrimAlpha(const AircraftParams& a, double v);
-void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmosphere& atmo, const HeightFn& height, bool assist);
+void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmosphere& atmo, const HeightFn& height, bool assist,
+                const Force* ext = nullptr);
 double StallSpeed(const AircraftParams& a);
 double ClampTrim(FlightState& s, double v);
 

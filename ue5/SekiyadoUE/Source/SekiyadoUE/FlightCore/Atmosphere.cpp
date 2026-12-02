@@ -73,6 +73,8 @@ void Atmosphere::Wind(double x, double z, double agl, double time, WindSample& o
   out.z = wdz_ * m + nz * tb;
   out.y = lift + ny * tb * 0.8 * Min(1, agl / 30);
   out.lift = lift;
+  // 突風で左右の翼の揚力がずれて機体が揺すられる（ロール速度 [rad/s] として与える）
+  out.roll = Noise1(time * 1.7 + x * 0.008, 7) * tb * 0.05 * Min(1, agl / 20);
 }
 
 }  // namespace sekiyado

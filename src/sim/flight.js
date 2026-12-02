@@ -1,7 +1,10 @@
 // 質点＋姿勢の簡易6自由度風モデル。
 // 力：揚力（迎角から CL）、抗力（極曲線 CD0 + k·CL² + エアブレーキ）、推力、重力、車輪の転がり抵抗。
 // スティック前後 = 迎角の指示（手を離すとトリム迎角＝トリム速度に戻る、実機と同じ速度安定）。
-import { RHO, G } from './atmosphere.js';
+// v5.3：空気密度は高度で変わる（ISA）。横・方向は、ロールの慣性と減衰、補助翼の逆偏揺れ、ラダーと上反角効果、
+//       旋回中のオーバーバンク傾向、左右の翼にかかる上昇気流の差によるロールを入れた（ヨーストリングが動く）。
+//       ウインチ曳航の索の張力などの外力は env.ext {x, y, z} [N] で受け取る。
+import { RHO, G, airDensity } from './atmosphere.js';
 
 export const AIRCRAFT = {
   glider: {
@@ -30,7 +33,8 @@ export function inRunway(x, z) {
   return Math.abs(along) < RUNWAY_LENGTH / 2 && Math.abs(cross) < RUNWAY_WIDTH / 2;
 }
 
-const wind = { x: 0, y: 0, z: 0, lift: 0 };
+const wind = { x: 0, y: 0, z: 0, lift: 0, roll: 0 };
+const NO_FORCE = { x: 0, y: 0, z: 0 };
 
 export function createState(type, opts) {
   const a = AIRCRAFT[type];
@@ -38,8 +42,8 @@ export function createState(type, opts) {
     type, a,
     x: opts.x, y: opts.y, z: opts.z,
     vx: 0, vy: 0, vz: 0,
-    heading: opts.heading, bank: 0, pitch: 0, alpha: 0, beta: 0,
-    airspeed: 0, onGround: !!opts.onGround, hasFlown: !opts.onGround,
+    heading: opts.heading, bank: 0, pitch: 0, alpha: 0, beta: 0, p: 0,
+    airspeed: 0, ias: 0, onGround: !!opts.onGround, hasFlown: !opts.onGround,
     trim: a.trim, brake: 0, stall: 0, te: 0, teRaw: 0, lift: 0, g: 1,
     engine: { on: false, throttle: opts.onGround ? 1 : 0.65, rpm: 0 },
     time: 0, touchdown: null, prevV: 0, distance: 0, maxAgl: 0,
@@ -50,7 +54,7 @@ export function createState(type, opts) {
 // 対気速度ベクトル v を与えて、初期化（空中スタート）
 export function launch(s, speed) {
   s.vx = Math.sin(s.heading) * speed; s.vz = -Math.cos(s.heading) * speed; s.vy = 0;
-  s.airspeed = speed; s.prevV = speed;
+  s.airspeed = speed; s.ias = speed * Math.sqrt(airDensity(s.y) / RHO); s.prevV = speed;
   s.alpha = trimAlpha(s.a, s.trim);
 }
 
@@ -72,7 +76,8 @@ function CLof(a, alpha) {
  * env:   { atmo, height(x,z) }
  */
 export function stepFlight(s, input, dt, env, assist) {
-  const a = s.a, atmo = env.atmo;
+  const a = s.a, atmo = env.atmo, E = env.ext || NO_FORCE;
+  const rho = airDensity(s.y), sigma = Math.sqrt(rho / RHO);
   const ground = env.height(s.x, s.z);
   const agl = s.y - ground - a.gearH;
   atmo.wind(s.x, s.z, Math.max(0, agl), s.time, wind);
@@ -85,7 +90,7 @@ export function stepFlight(s, input, dt, env, assist) {
     e.rpm += (target - e.rpm) * Math.min(1, dt * (e.on ? 1.6 : 0.7));
     const p = Math.max(0, (e.rpm - 1400) / 4100);
     const Vf = Math.max(s.airspeed, 1);
-    T = e.on ? Math.min(a.staticThrust * p, a.power * p ** 1.5 * a.propEff / Vf) : 0;
+    T = e.on ? Math.min(a.staticThrust * p, a.power * p ** 1.5 * a.propEff / Vf) * (rho / RHO) : 0;   // 自然吸気なので出力は空気密度に比例
   }
 
   // 対気速度
@@ -96,7 +101,6 @@ export function stepFlight(s, input, dt, env, assist) {
   s.aileron += (input.roll - s.aileron) * Math.min(1, dt * 8);
   s.elevator += (input.pitch - s.elevator) * Math.min(1, dt * 8);
   s.rudder += (input.yaw - s.rudder) * Math.min(1, dt * 8);
-  s.beta += (input.yaw * 0.1 - s.beta) * Math.min(1, dt * 2);
 
   const brakeCD = s.brake * a.CDbrake;
 
@@ -106,16 +110,17 @@ export function stepFlight(s, input, dt, env, assist) {
     let gs = s.vx * hx + s.vz * hz;                       // 対地速度（機軸方向）
     const Va = Math.max(0, gs - (wind.x * hx + wind.z * hz)); // 機軸方向の対気速度
     // 昇降舵：一定速度以上で機首上げ可能
-    const authority = Math.min(1, Math.max(0, (Va - 12) / 10));
+    const authority = Math.min(1, Math.max(0, (Va * sigma - 12) / 10));
+    s.beta += (0 - s.beta) * Math.min(1, dt * 4); s.p = 0;
     const alphaCmd = a.groundAlpha + Math.max(0, input.pitch) * 0.17 * authority;
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3);
     const { CL } = CLof(a, s.alpha);
-    const q = 0.5 * RHO * Va * Va;
+    const q = 0.5 * rho * Va * Va;
     const L = q * a.S * CL, D = q * a.S * (a.CD0 + a.k * CL * CL + brakeCD);
-    const W = a.mass * G, N = Math.max(0, W - L);
+    const W = a.mass * G, N = Math.max(0, W - L - E.y);
     const mu = a.mu + s.brake * a.brakeMu;
     const fr = gs > 0.05 ? mu * N : 0;
-    const acc = (T - D - fr) / a.mass;
+    const acc = (T + E.x * hx + E.z * hz - D - fr) / a.mass;
     gs = Math.max(0, gs + acc * dt);
     // 方向：ラダー／前輪（左右キー＋ラダーキー）
     const steer = (input.roll * 0.9 + input.yaw) * 0.32 * Math.min(1, gs / 4 + 0.15);
@@ -125,10 +130,10 @@ export function stepFlight(s, input, dt, env, assist) {
     s.x += s.vx * dt; s.z += s.vz * dt;
     s.y = env.height(s.x, s.z) + a.gearH;
     s.pitch = s.alpha - a.groundAlpha * 0.5;
-    s.airspeed = Va; s.stall = 0; s.g = 1;
+    s.airspeed = Va; s.ias = Va * sigma; s.stall = 0; s.g = 1;
     s.wheelSpin += gs * dt / 0.3;
     // 離陸：揚力が重量を上回ったら浮揚
-    if (L > W * 1.02 && Va > 15) { s.onGround = false; s.vy = 0.3; s.y += 0.05; s.hasFlown = true; s.touchdown = null; }
+    if (L + E.y > W * 1.02 && Va * sigma > 15) { s.onGround = false; s.vy = 0.3; s.y += 0.05; s.hasFlown = true; s.touchdown = null; }
   } else {
     // ---- 空中 ----
     if (V < 3) { V = 3; }
@@ -136,25 +141,39 @@ export function stepFlight(s, input, dt, env, assist) {
     // 迎角：トリム迎角 ± スティック（一次遅れ）
     const aTrim = trimAlpha(a, s.trim);
     const alphaCmd = aTrim + (input.pitch >= 0 ? input.pitch * 0.17 : input.pitch * 0.2);
-    // 速度が低いと舵の効きが落ちる
-    const eff = Math.min(1, V / 18);
+    // 速度（動圧）が低いと舵の効きが落ちる
+    const ias = V * sigma, eff = Math.min(1, ias / 18);
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3.2 * eff);
     const { CL, stall } = CLof(a, s.alpha);
     s.stall = stall;
-    const q = 0.5 * RHO * V * V;
+    const q = 0.5 * rho * V * V;
     const L = q * a.S * CL;
     // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
     const hb = Math.max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
-    const CD = a.CD0 + a.k * ge * CL * CL + brakeCD + stall * 0.09 + Math.abs(s.beta) * 0.15;
+    const CD = a.CD0 + a.k * ge * CL * CL + brakeCD + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
     const D = q * a.S * CD;
-
-    // バンク
-    const roll = input.roll * a.rollRate * Math.min(1, V / 20) * (1 - stall * 0.5);
+    // 横・方向
+    const effV = Math.min(1, ias / 20);
+    // 横滑り角 beta（機首が飛行方向より右で正）：ラダー、補助翼の逆偏揺れ（揚力係数が大きい低速ほど強い）、風見安定で戻る。
+    // アシスト時はラダーを自動で合わせる（逆偏揺れなし）。
+    let betaCmd = input.yaw * 0.12 * effV;
+    if (!assist) betaCmd -= 0.09 * s.aileron * Math.min(1.2, CL);
+    s.beta += (betaCmd - s.beta) * Math.min(1, dt * 2.5 * Math.max(0.3, effV));
+    // 左右の翼にかかる上昇気流の差（翼幅の両端で比べる）：強い側の翼が持ち上がる
+    const hs = a.span * 0.5, rgx = Math.cos(s.heading), rgz = Math.sin(s.heading);
+    const wl = atmo.lift(s.x - rgx * hs, s.z - rgz * hs, Math.max(0, agl), s.time), wr = atmo.lift(s.x + rgx * hs, s.z + rgz * hs, Math.max(0, agl), s.time);
+    const disturb = (wl - wr) / a.span + wind.roll;
     if (assist) {
-      const target = input.roll * 0.95;
-      s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * Math.min(1, V / 20));
+      const target = input.roll * 0.95, b0 = s.bank;
+      s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * effV) + disturb * 0.3 * dt;
+      s.p = (s.bank - b0) / dt;
     } else {
-      s.bank += roll * dt;
+      // ロール速度 p：補助翼の指示へ時定数 0.35 s で近づく（慣性と減衰）。上反角効果（横滑りで傾く）、
+      // 長い翼の旋回で外側の翼が速く揚力が大きいことによるオーバーバンク傾向、突風・上昇気流の差を足す。
+      const pCmd = input.roll * a.rollRate * effV * (1 - stall * 0.5)
+        + 0.8 * s.beta * effV + 0.02 * Math.sin(2 * s.bank) * a.span / Math.max(V, 10) + disturb;
+      s.p += (pCmd - s.p) * Math.min(1, dt / 0.35);
+      s.bank += s.p * dt;
     }
     // 失速時は片翼が落ちる
     if (stall > 0.4) s.bank += Math.sin(s.time * 0.7 + 1.3) * stall * 0.9 * dt;
@@ -167,9 +186,9 @@ export function stepFlight(s, input, dt, env, assist) {
     const lx = ux * cb + rx * sb, ly = uy * cb, lz = uz * cb + rz * sb;
     const side = q * a.S * 0.25 * s.beta;   // ラダーによる横力（滑り）
 
-    const fx = L * lx - D * vx + T * vx + side * rx;
-    const fy = L * ly - D * vy + T * vy;
-    const fz = L * lz - D * vz + T * vz + side * rz;
+    const fx = L * lx - D * vx + T * vx + side * rx + E.x;
+    const fy = L * ly - D * vy + T * vy + E.y;
+    const fz = L * lz - D * vz + T * vz + side * rz + E.z;
     s.g = L / (a.mass * G);
 
     s.vx += fx / a.mass * dt;
@@ -179,7 +198,7 @@ export function stepFlight(s, input, dt, env, assist) {
 
     ax = s.vx - wind.x; ay = s.vy - wind.y; az = s.vz - wind.z;
     V = Math.hypot(ax, ay, az);
-    s.airspeed = V;
+    s.airspeed = V; s.ias = V * sigma;
     s.heading = Math.atan2(ax, -az) + s.beta;
     const gamma = Math.asin(Math.max(-1, Math.min(1, ay / Math.max(V, 0.1))));
     s.pitch = gamma + s.alpha - 0.03;
