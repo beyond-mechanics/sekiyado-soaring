@@ -109,6 +109,12 @@ func _ready() -> void:
 	camera.make_current()
 
 	_build_ui()
+	if shot_args.has("hires-test"):
+		# 試験用：高解像度写真の取得だけ行って終わる（--hires-base=テスト用サーバー）
+		var ok := await _fetch_hires(func(t: String) -> void: print(t))
+		print("hires ok=", ok, " ", HiresPhoto.info())
+		get_tree().quit()
+		return
 	_apply_quality()
 	reset_flight(shot_args.has("shot") and not shot_args.has("menu"))
 
@@ -707,6 +713,23 @@ func _build_ui() -> void:
 		_apply_quality()
 		reset_flight(true))
 	box.add_child(start)
+	# 高解像度の航空写真（国土地理院のタイルをこのアプリが取得して保存。初回だけ、1〜3 分）
+	var hb := HBoxContainer.new()
+	var hbtn := Button.new()
+	var hlab := Label.new()
+	hlab.add_theme_font_size_override("font_size", 14)
+	hlab.modulate = Color(1, 1, 1, 0.8)
+	hbtn.text = "高解像度の航空写真を取り直す" if HiresPhoto.available() else "高解像度の航空写真を取得（国土地理院、約 20 MB）"
+	hlab.text = ("使用中" if terrain.using_hires else "取得済み（次の起動から使います）") if HiresPhoto.available() else "滑走路周辺 約 0.5 m/画素、8 km 四方 約 2 m/画素になります"
+	hbtn.pressed.connect(func() -> void:
+		hbtn.disabled = true
+		var ok := await _fetch_hires(func(t: String) -> void: hlab.text = t)
+		hbtn.disabled = false
+		if ok:
+			hbtn.text = "高解像度の航空写真を取り直す")
+	hb.add_child(hbtn)
+	hb.add_child(hlab)
+	box.add_child(hb)
 	var help := Label.new()
 	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　Esc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
@@ -717,6 +740,17 @@ func _build_ui() -> void:
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)
+
+
+func _fetch_hires(on_text: Callable) -> bool:
+	var hp := HiresPhoto.new()
+	if shot_args.has("hires-base"):
+		hp.base_url = shot_args["hires-base"]
+	add_child(hp)
+	hp.progress.connect(func(_d: int, _t: int, text: String) -> void: on_text.call(text))
+	var ok: bool = await hp.fetch(terrain.meta_json, terrain.detail_json)
+	hp.queue_free()
+	return ok
 
 
 func _option(grid: GridContainer, key: String, label: String, items: Dictionary) -> void:

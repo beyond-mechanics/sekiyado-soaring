@@ -33,6 +33,9 @@ var lc_mid: Image = null
 
 var field_elevation := 0.0
 var materials: Array[ShaderMaterial] = []
+var meta_json := {}
+var detail_json := {}
+var using_hires := false
 
 
 static func _json(file: String) -> Variant:
@@ -47,6 +50,8 @@ func load_data() -> void:
 	var meta: Dictionary = _json("terrain.json")
 	var dem: Dictionary = _json("elevation.json")
 	var det: Dictionary = _json("detail.json")
+	meta_json = meta
+	detail_json = det
 	wxmin = meta.xmin
 	wzmin = meta.zmin
 	wsize = meta.size
@@ -141,10 +146,24 @@ func set_cloud_shadow(tex: Texture2D, rect: Vector3) -> void:
 
 func build(quality: int) -> void:
 	var pbr := _load_ground_detail() if quality >= 1 else {}
+	var hires := HiresPhoto.info()
 	var photo_mat := func(tex_file: String) -> ShaderMaterial:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/ground.gdshader")
 		var tex: Texture2D = load(DATA + tex_file)
+		# アプリの中で取得した高解像度の写真（hires_photo.gd）があれば置き換える。軽量では詳細域だけは同梱のまま（メモリ節約）
+		if hires.size() > 0:
+			var kind := "detail" if tex_file == "terrain_detail.jpg" else "wide"
+			var ht: Texture2D = HiresPhoto.texture(kind) if (kind == "wide" or quality >= 1) else null
+			if ht:
+				tex = ht
+				using_hires = true
+				var lv: Dictionary = hires.get("levels", {})
+				if lv.has("lo"):
+					var l := Color(lv.lo[0], lv.lo[1], lv.lo[2]).srgb_to_linear()
+					m.set_shader_parameter("photo_lo", Vector3(l.r, l.g, l.b))
+					var h := Color(lv.hi[0], lv.hi[1], lv.hi[2]).srgb_to_linear()
+					m.set_shader_parameter("photo_hi", Vector3(h.r, h.g, h.b))
 		m.set_shader_parameter("photo", tex)
 		m.set_shader_parameter("photo_texel", Vector2(1.0 / tex.get_width(), 1.0 / tex.get_height()))
 		m.set_shader_parameter("relief", 1.0 if quality >= 1 else 0.0)

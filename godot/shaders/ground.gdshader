@@ -10,6 +10,9 @@ uniform float grain_strength = 0.04;
 uniform vec3 photo_grade = vec3(1.08, 1.0, 1.0);
 // 写真の明暗から作る浅い凹凸（林・生け垣・家並みが少し盛り上がって見え、太陽の向きで陰影が付く）。中距離だけ
 uniform float relief = 1.0;
+// 高解像度写真の霞の除去（チャンネルごとのレベル補正、線形）
+uniform vec3 photo_lo = vec3(0.0);
+uniform vec3 photo_hi = vec3(1.0);
 uniform vec2 photo_texel = vec2(0.000122, 0.000122);
 
 varying vec3 world_pos;
@@ -43,7 +46,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = texture(photo, UV).rgb;
+	vec3 c = clamp((texture(photo, UV).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
 	float dist = length(world_pos - CAMERA_POSITION_WORLD);
 	float fade = 1.0 - smoothstep(60.0, 500.0, dist);
 	float g = texture(grain, world_pos.xz * grain_scale).r * 0.6 + texture(grain, world_pos.xz * grain_scale * 4.1).r * 0.4;
