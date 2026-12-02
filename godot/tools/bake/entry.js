@@ -7,6 +7,7 @@ import { loadTerrainData, makeHeight } from '../../../src/world/terrain.js';
 import { buildScenery } from '../../../src/world/scenery.js';
 import { buildInfrastructure } from '../../../src/world/infrastructure.js';
 import { makeMaterialMask } from '../../../src/world/ground.js';
+import { makeWaterMask } from '../../../src/world/water.js';
 
 const QUALITY = Number(new URLSearchParams(location.search).get('q') ?? 2);
 
@@ -85,9 +86,11 @@ async function bake() {
   // 地面の素材マスク（R＝舗装、G＝土、B＝芝。ground.js と同じ。8 km 四方を 4096 画素）
   const m = data.meta, rect = { xmin: m.xmin, zmin: m.zmin, width: m.size, depth: m.size };
   const mask = data.osm ? makeMaterialMask(data.osm, rect, 4096).image.toDataURL('image/png').split(',')[1] : null;
+  // 水域マスク（岸を少しぼかしたもの。水面の透明度に使う。water.js と同じ）
+  const wmask = data.osm ? makeWaterMask(data.osm, m)?.tex.image.toDataURL('image/png').split(',')[1] : null;
   window.__bake = {
     info: { trees: scenery.treeCount, buildings: scenery.buildingCount, infra: infra.info, statics: statics.children.length, protos: head, mask_rect: [rect.xmin, rect.zmin, rect.width, rect.depth] },
-    protoGlb: toB64(protoGlb), staticGlb: toB64(staticGlb), instBin: toB64(bin.buffer), mask
+    protoGlb: toB64(protoGlb), staticGlb: toB64(staticGlb), instBin: toB64(bin.buffer), mask, wmask
   };
 }
 bake().catch(e => { window.__bake = { error: String(e.stack || e) }; });

@@ -63,7 +63,7 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 	material.set_shader_parameter("puff", _puff_texture())
 	# 雲は露出の絞り（main.gd）を打ち消して白さを保つ。Compatibility はグローが無く灰色っぽいのでさらに明るく
 	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
-	material.set_shader_parameter("bright", 0.95 / 0.88 if fp else 1.12 / 0.8 * 0.85)
+	material.set_shader_parameter("bright", 0.95 / 0.88 if fp else 1.05 / 0.8 * 0.85)
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = material

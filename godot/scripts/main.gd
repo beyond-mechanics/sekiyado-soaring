@@ -40,6 +40,7 @@ var active := false
 var paused := false
 var cam_mode := 0
 var cockpits := {}
+var sound: SimAudio
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var ctl := FlightModel.Input3.new()
@@ -94,6 +95,9 @@ func _ready() -> void:
 		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", settings.quality)
 		add_child(models[k])
 		cockpits[k] = Cockpit.create(models[k], k)
+	sound = SimAudio.new()
+	sound.name = "Sound"
+	add_child(sound)
 	tow_model = AircraftVisual.create("super_dimona", 0)
 	tow_model.name = "TowPlane"
 	add_child(tow_model)
@@ -339,6 +343,7 @@ func _physics_process(dt: float) -> void:
 		elif cable_break_at > 0.0 and not s.on_ground and s.y - winch.y > cable_break_at:
 			Winch.release(winch, s, "break")
 			winch_force = Vector3.ZERO
+			sound.clunk(1.0)
 			_flash("索切れ！ 機首を下げて速度を確保")
 		var pitch := (Winch.assist_pitch(winch, s) if settings.assist and absf(ctl.pitch) < 0.05 else ctl.pitch) + Winch.pitch_bias(winch, s)
 		FlightModel.step(s, FlightModel.Input3.new(ctl.roll, pitch, ctl.yaw), dt, atmo, height, settings.assist, winch_force)
@@ -433,6 +438,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			_flash("トリム %d km/h" % roundi(s.trim * 3.6))
 		KEY_BACKSPACE:
 			reset_flight(true)
+		KEY_M:
+			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
@@ -442,6 +449,7 @@ func _detach(auto: bool) -> void:
 	if winch != null and winch.attached and active:
 		Winch.release(winch, s, "pilot")
 		winch_force = Vector3.ZERO
+		sound.clunk()
 		_flash("索を離脱しました")
 		return
 	if tow == null or not tow.attached or not active:
@@ -452,6 +460,7 @@ func _detach(auto: bool) -> void:
 		return
 	s.trim = s.a.trim
 	s.alpha = 0.05
+	sound.clunk()
 	_flash("曳航索を切り離しました")
 
 
@@ -501,6 +510,10 @@ func _process(dt: float) -> void:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
+		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
+		var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
+		sound.update(dt, active and not paused, s.ias, s.rpm, s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
+			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
 	# 曳航機
 	tow_model.visible = tow != null and (tow.attached or tow.depart_time < 25.0)

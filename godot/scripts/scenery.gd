@@ -10,6 +10,7 @@ const DIR := "res://data/scenery/"
 const CELL := 1000.0
 
 var tree_material: ShaderMaterial
+var water_material: ShaderMaterial
 var reed_materials: Array[ShaderMaterial] = []
 var info := {}
 
@@ -64,6 +65,35 @@ func _fix_materials(mesh: Mesh) -> void:
 				m.cull_mode = BaseMaterial3D.CULL_DISABLED
 			_fixed[mat] = m
 		mesh.surface_set_material(i, _fixed[mat])
+
+
+# 水面の材質：波の法線は継ぎ目のない雑音から作る。岸の透明度は焼いた水域マスク
+func _water() -> ShaderMaterial:
+	if water_material:
+		return water_material
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/water.gdshader")
+	for k in ["wave_a", "wave_b"]:
+		var nz := FastNoiseLite.new()
+		nz.seed = 3 if k == "wave_a" else 11
+		nz.frequency = 0.02
+		nz.fractal_octaves = 3
+		var t := NoiseTexture2D.new()
+		t.width = 256
+		t.height = 256
+		t.seamless = true
+		t.as_normal_map = true
+		t.bump_strength = 6.0
+		t.generate_mipmaps = true
+		t.noise = nz
+		sm.set_shader_parameter(k, t)
+	if ResourceLoader.exists(DIR + "water_mask.png") and info.has("mask_rect"):
+		var r: Array = info.mask_rect
+		sm.set_shader_parameter("water_mask", load(DIR + "water_mask.png"))
+		sm.set_shader_parameter("mask_rect", Vector3(r[0], r[1], 1.0 / r[2]))
+		sm.set_shader_parameter("mask_on", 1.0)
+	water_material = sm
+	return sm
 
 
 # 樹木など：形ごと・1 km 四方ごとに MultiMesh。近く用と遠く用は距離で切り替える

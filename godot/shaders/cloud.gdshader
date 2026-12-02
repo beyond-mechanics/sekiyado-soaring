@@ -29,7 +29,7 @@ void fragment() {
 	if (t.a < 0.01) { discard; }
 	float sunUp = clamp(sun_dir.y, 0.05, 1.0);
 	// 上ほど明るく、下は灰色（雲底の影）。細かな濃淡（t.r）で立体感
-	float lit = mix(0.62, 1.0, smoothstep(0.0, 0.8, hr)) * (0.9 + 0.1 * t.r);
+	float lit = mix(0.8, 1.0, smoothstep(0.0, 0.8, hr)) * (0.9 + 0.1 * t.r);
 	// 逆光（太陽の方を見ている）では薄い縁が明るくなる
 	float back = pow(max(0.0, dot(-to_cam, sun_dir)), 6.0) * (1.0 - t.g) * 0.6;
 	vec3 col = vec3(0.98, 0.98, 1.0) * lit * (0.75 + 0.25 * sunUp) + vec3(1.0, 0.95, 0.85) * back;

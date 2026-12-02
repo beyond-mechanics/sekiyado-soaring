@@ -135,7 +135,7 @@ func _build(panel_pos: Vector3) -> void:
 	# 計器盤の箱（並列複座は両席にまたがる幅）
 	_add(_box(housing + 0.03, height + 0.03, 0.1), M.panel, Vector3(-px, 0, -0.052), face)
 	# グレアシールド（計器盤の上の庇）
-	var hood := _add(_cyl(0.05, 0.05, housing + 0.04, 20), M.dark, Vector3(-px, height / 2.0 - 0.01, -0.07), face)
+	var hood := _add(_cyl(0.05, 0.05, housing + 0.04, 20), M.dark, Vector3(-px, height / 2.0 + 0.012, -0.07), face)   # 計器の上端が隠れないよう three.js 版より少し上
 	hood.rotation.z = PI / 2.0
 	hood.scale = Vector3(0.6, 1.0, 2.0)
 	_add(_box(housing + 0.04, 0.01, 0.02), M.black, Vector3(-px, height / 2.0 + 0.004, 0.025), face)

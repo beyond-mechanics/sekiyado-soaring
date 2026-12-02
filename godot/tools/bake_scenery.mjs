@@ -50,6 +50,7 @@ fs.writeFileSync(path.join(OUT, 'static.glb'), Buffer.from(r.staticGlb, 'base64'
 fs.writeFileSync(path.join(OUT, 'protos.glb'), Buffer.from(r.protoGlb, 'base64'));
 fs.writeFileSync(path.join(OUT, 'instances.bin'), Buffer.from(r.instBin, 'base64'));
 if (r.mask) fs.writeFileSync(path.join(OUT, 'ground_mask.png'), Buffer.from(r.mask, 'base64'));
+if (r.wmask) fs.writeFileSync(path.join(OUT, 'water_mask.png'), Buffer.from(r.wmask, 'base64'));
 fs.writeFileSync(path.join(OUT, 'instances.json'), JSON.stringify({ quality: q, ...r.info }, null, 1));
 const mb = f => (fs.statSync(path.join(OUT, f)).size / 1e6).toFixed(1) + ' MB';
 console.log(`樹木 ${r.info.trees} 本、建物 ${r.info.buildings} 棟、静的メッシュ ${r.info.statics} 個、形 ${r.info.protos.length} 種`);
