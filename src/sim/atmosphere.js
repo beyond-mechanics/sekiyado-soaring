@@ -4,6 +4,9 @@
 export const RHO = 1.225;
 export const G = 9.81;
 
+// 国際標準大気（ISA）の空気密度 [kg/m³]（高度 h [m]、対流圏）。速度計は密度で補正した指示対気速度（IAS）を示す。
+export function airDensity(h) { return RHO * Math.pow(Math.max(0.2, 1 - 2.25577e-5 * h), 4.2559); }
+
 // 練習用に位置を固定した上昇気流（地図とガイドに表示）。旧版と同じ3か所＋追加。
 const FIXED_THERMALS = [
   { x: -900, z: -900, r: 260, w: 3.0 },
@@ -80,6 +83,8 @@ export class Atmosphere {
     out.z = this.wdz * m + nz * tb;
     out.y = lift + ny * tb * 0.8 * Math.min(1, agl / 30);
     out.lift = lift;
+    // 突風で左右の翼の揚力がずれて機体が揺すられる（ロール速度 [rad/s] として与える）
+    out.roll = noise1(time * 1.7 + x * 0.008, 7) * tb * 0.05 * Math.min(1, agl / 20);
     return out;
   }
 }

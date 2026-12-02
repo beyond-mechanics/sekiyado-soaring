@@ -7,5 +7,5 @@ BUILD="${BUILD_DIR:-$ROOT/ue5/tests/build}"
 mkdir -p "$BUILD"
 node "$ROOT/ue5/tests/make_reference.mjs" "$BUILD/reference"
 ${CXX:-g++} -std=c++17 -O2 -Wall -Wextra -Wshadow -Werror -ffp-contract=off -I"$CORE" \
-  "$ROOT/ue5/tests/flight_core_test.cpp" "$CORE/Atmosphere.cpp" "$CORE/FlightModel.cpp" "$CORE/Tow.cpp" -o "$BUILD/flight_core_test"
+  "$ROOT/ue5/tests/flight_core_test.cpp" "$CORE/Atmosphere.cpp" "$CORE/FlightModel.cpp" "$CORE/Tow.cpp" "$CORE/Winch.cpp" -o "$BUILD/flight_core_test"
 "$BUILD/flight_core_test" "$BUILD/reference"

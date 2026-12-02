@@ -48,11 +48,11 @@ export function makeCockpit(handle, type) {
       g.fillStyle = '#25292c'; g.fillRect(0, 0, W, H);
       g.fillStyle = '#2d3236'; g.fillRect(10, 10, W - 20, H - 20);
       const r = 120, y = 180;
-      const kmh = s.airspeed * 3.6;
+      const kmh = s.ias * 3.6;   // 速度計は指示対気速度（IAS）
       dial(150, y, r, 'km/h', asiT, { arcs: [{ from: 65, to: 90, color: '#e6e6e6' }, { from: 90, to: 200, color: '#4caf50' }, { from: 200, to: 280, color: '#e3c54a' }] }, kmh, 40, 280, -225, 315);
       dial(410, y, r, 'TE VARIO m/s', varT, { text: (s.te >= 0 ? '+' : '') + s.te.toFixed(1) }, s.te, -5, 5, 180, 180, '#f5f0c0');
       const alt100 = (alt % 1000);
-      dial(670, y, r, 'ALT ×100 m', altT, { text: Math.round(alt) + ' m' }, alt100, 0, 1000, -90, 360);
+      dial(670, y, r, 'ALT QFE ×100 m', altT, { text: Math.round(alt) + ' m' }, alt100, 0, 1000, -90, 360);
       if (type === 'dimona') dial(910, y, 100, 'RPM ×1000', rpmT, { arcs: [{ from: 1400, to: 5500, color: '#4caf50' }, { from: 5500, to: 5800, color: '#e3c54a' }] }, s.engine.rpm, 0, 6000, -225, 270);
       else {
         // コンパス
@@ -63,7 +63,7 @@ export function makeCockpit(handle, type) {
         g.restore(); g.fillStyle = '#f5a623'; g.fillRect(908, y - 92, 4, 22);
       }
       tex.needsUpdate = true;
-      yaw.rotation.y = -s.beta * 6 + (s.onGround ? 0 : Math.sin(s.time * 13) * 0.05);
+      yaw.rotation.y = s.beta * 5 + (s.onGround ? 0 : Math.sin(s.time * 13) * 0.05);
       yaw.rotation.x = s.airspeed < 10 ? 0.9 : 0;
     }
   };

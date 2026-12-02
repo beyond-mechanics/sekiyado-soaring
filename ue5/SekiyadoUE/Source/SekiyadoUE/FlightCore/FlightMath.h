@@ -14,6 +14,9 @@ inline double Min(double a, double b) { return a < b ? a : b; }
 inline double Max(double a, double b) { return a > b ? a : b; }
 inline double Clamp(double v, double lo, double hi) { return Max(lo, Min(hi, v)); }
 
+// 国際標準大気（ISA）の空気密度 [kg/m³]。JS 版 atmosphere.js の airDensity と同じ式
+inline double AirDensity(double h) { return kRho * std::pow(Max(0.2, 1 - 2.25577e-5 * h), 4.2559); }
+
 // JS: function hash(n) { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); }
 inline double Hash(double n) { const double s = std::sin(n * 127.1) * 43758.5453; return s - std::floor(s); }
 

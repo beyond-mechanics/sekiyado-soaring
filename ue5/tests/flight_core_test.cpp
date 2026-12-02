@@ -10,6 +10,7 @@
 #include <vector>
 #include "FlightModel.h"
 #include "Tow.h"
+#include "Winch.h"
 #include "FlightMath.h"
 #include <algorithm>
 
@@ -69,7 +70,8 @@ static std::vector<double> Row(const FlightState& s) {
 
 int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "ue5/tests/reference";
-  const char* names[] = { "glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "aerotow_release" };
+  const char* names[] = { "glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "aerotow_release",
+                          "winch_assist", "winch_manual_release" };
   // 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]
   const double tolPos = 0.05, tolVel = 0.01, tolAng = 0.001;
   int failed = 0;
@@ -83,7 +85,9 @@ int main(int argc, char** argv) {
     const HeightFn height = TestHeight;
     FlightState s = CreateState(a, sc.start[0], sc.start[1], sc.start[2], sc.start[3], sc.onGround);
     TowState tow; bool hasTow = sc.mode == "tow";
+    WinchState winch; bool hasWinch = sc.mode == "winch";
     if (hasTow) tow = CreateTow(height);
+    else if (hasWinch) winch = CreateWinch(height, sc.start[0], sc.start[2]);
     else if (!sc.onGround) Launch(s, sc.launchSpeed);
 
     std::vector<std::vector<double>> out; out.push_back(Row(s));
@@ -102,8 +106,14 @@ int main(int argc, char** argv) {
       }
       const double tNow = i * sc.dt;
       if (hasTow && tow.attached && sc.release >= 0 && tNow >= sc.release - 1e-9) ReleaseTow(tow, s, height);
+      if (hasWinch && winch.attached && sc.release >= 0 && tNow >= sc.release - 1e-9) ReleaseWinch(winch, s, "pilot");
       if (hasTow && tow.attached) StepTow(tow, s, sc.dt, height);
-      else StepFlight(s, input, sc.dt, atmo, height, sc.assist);
+      else if (hasWinch && winch.attached) {
+        Force ext; StepWinch(winch, s, sc.dt, ext);
+        ControlInput in2 = input;
+        in2.pitch = (sc.assist ? WinchAssistPitch(winch, s) : input.pitch) + WinchPitchBias(winch, s);
+        StepFlight(s, in2, sc.dt, atmo, height, sc.assist, &ext);
+      } else StepFlight(s, input, sc.dt, atmo, height, sc.assist);
       if ((i + 1) % sc.sampleEvery == 0) out.push_back(Row(s));
     }
 
