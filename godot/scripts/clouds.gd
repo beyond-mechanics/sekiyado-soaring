@@ -105,16 +105,19 @@ func update(time: float, dt: float) -> void:
 	for i in puffs.size():
 		var p: Dictionary = puffs[i]
 		var c: Dictionary = p.c
-		dist[i] = Vector2(c.x + c.get("ox", 0.0) + p.dx - eye.x, c.z + c.get("oz", 0.0) + p.dz - eye.z).length_squared() + (p.y - eye.y) * (p.y - eye.y)
+		var sp := 0.35 + 0.65 * float(c.grow)
+		dist[i] = Vector2(c.x + c.get("ox", 0.0) + p.dx * sp - eye.x, c.z + c.get("oz", 0.0) + p.dz * sp - eye.z).length_squared() + (p.y - eye.y) * (p.y - eye.y)
 	order.sort_custom(func(a, b): return dist[a] > dist[b])
 	for k in puffs.size():
 		var i: int = order[k]
 		var p: Dictionary = puffs[i]
 		var c: Dictionary = p.c
 		var g: float = c.grow
-		var x: float = c.x + c.get("ox", 0.0) + p.dx
-		var z: float = c.z + c.get("oz", 0.0) + p.dz
-		var s: float = p.s * (0.35 + 0.65 * g) if g > 0.02 else 0.0
+		# 育ち始めの雲は小さくまとまった塊（かたまりの間隔も一緒に縮める。大きさだけ縮めると綿が点々に散って見える）
+		var spread := 0.35 + 0.65 * g
+		var x: float = c.x + c.get("ox", 0.0) + p.dx * spread
+		var z: float = c.z + c.get("oz", 0.0) + p.dz * spread
+		var s: float = p.s * (0.45 + 0.55 * g) if g > 0.02 else 0.0
 		mm.set_instance_transform(k, Transform3D(Basis.IDENTITY, Vector3(x, p.y - (1.0 - g) * 80.0 * p.hr, z)))
 		mm.set_instance_custom_data(k, Color(s, s * 0.8, p.rot, p.hr))
 	_update_shadow()
