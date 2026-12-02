@@ -5,14 +5,20 @@
 namespace sekiyado {
 
 const AircraftParams& GliderParams() {
-  static const AircraftParams p{ "glider", "複座練習グライダー", 540, 17.9, 17, 5.4, -0.045, 1.42,
-    0.0105, 0.0205, 0.05, 25, 77, 0.95, 0.035, 0.07, 0.35, 0.75, 0, 0, 0 };
+  static const AircraftParams p{ "glider", "Duo Discus T（複座）", 620, 16.4, 20, 5.6, -0.045, 1.5,
+    0.00874, 0.01414, 0.08, 25, 69.4, 0.95, 0.06, 0.07, 0.35, 0.45, 0, 0, 0,
+    0.5, 1.0, 0.04, 0.4, 0.025 };
   return p;
 }
 const AircraftParams& DimonaParams() {
-  static const AircraftParams p{ "dimona", "SUPER DIMONA TC100", 770, 15.3, 16.3, 5.3, -0.04, 1.6,
-    0.0185, 0.0225, 0.045, 28, 72, 1.25, 0.02, 0.06, 0.35, 0.85, 73500, 0.5, 2100 };
+  static const AircraftParams p{ "dimona", "SUPER DIMONA TC100", 770, 15.3, 16.3, 5.3, -0.04, 1.75,
+    0.016, 0.0215, 0.07, 28, 72, 1.25, 0.02, 0.06, 0.35, 0.6, 73500, 0.58, 2100,
+    0.4, 1.1, 0.03, 0.35, 0.02 };
   return p;
+}
+double ProfileCD(const AircraftParams& a, double CL) {
+  const double hi = Max(0, CL - a.CLhi), lo = Max(0, a.CLlo - CL);
+  return a.CD0 + a.kHi * hi * hi + a.kLo * lo * lo;
 }
 const AircraftParams* FindAircraft(const std::string& id) {
   if (id == "glider") return &GliderParams();
@@ -104,7 +110,7 @@ void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmo
     s.alpha += (alphaCmd - s.alpha) * Min(1, dt * 3);
     const double CL = CLof(a, s.alpha).CL;
     const double q = 0.5 * rho * Va * Va;
-    const double L = q * a.S * CL, D = q * a.S * (a.CD0 + a.k * CL * CL + brakeCD);
+    const double L = q * a.S * CL, D = q * a.S * (ProfileCD(a, CL) + a.k * CL * CL + brakeCD);
     const double W = a.mass * kG, N = Max(0, W - L - E.y);
     const double mu = a.mu + s.brake * a.brakeMu;
     const double fr = gs > 0.05 ? mu * N : 0;
@@ -139,7 +145,7 @@ void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmo
     const double L = q * a.S * CL;
     // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
     const double hb = Max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
-    const double CD = a.CD0 + a.k * ge * CL * CL + brakeCD + stall * 0.09 + std::fabs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
+    const double CD = ProfileCD(a, CL) + a.k * ge * CL * CL + brakeCD + stall * 0.09 + std::fabs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
     const double D = q * a.S * CD;
 
     // 横・方向（JS 版のコメント参照）
@@ -157,7 +163,7 @@ void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmo
     } else {
       const double pCmd = input.roll * a.rollRate * effV * (1 - stall * 0.5)
         + 0.8 * s.beta * effV + 0.02 * std::sin(2 * s.bank) * a.span / Max(V, 10) + disturb;
-      s.p += (pCmd - s.p) * Min(1, dt / 0.35);
+      s.p += (pCmd - s.p) * Min(1, dt / a.rollTau);
       s.bank += s.p * dt;
     }
     // 失速時は片翼が落ちる

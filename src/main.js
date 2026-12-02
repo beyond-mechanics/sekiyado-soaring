@@ -24,7 +24,7 @@ import { Input } from './input.js';
 import { makeAudio } from './audio.js';
 import { FlightRecorder } from './sim/recorder.js';
 
-const APP_VERSION = '5.3.0-beta.3';
+const APP_VERSION = '5.3.0-beta.4';
 
 const $ = id => document.getElementById(id);
 

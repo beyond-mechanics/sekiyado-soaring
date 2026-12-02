@@ -13,10 +13,13 @@ struct AircraftParams {
   double mass, S, span, CLa, alpha0, CLmax;
   double CD0, k, CDbrake, trim, vne, gearH, groundAlpha;
   double mu, brakeMu, rollRate, power, propEff, staticThrust;
+  double rollTau;                       // ロール応答の時定数 [s]
+  double CLhi, kHi, CLlo, kLo;          // 層流バケットの外で増える形状抗力（JS 版 profileCD）
 };
+double ProfileCD(const AircraftParams& a, double CL);
 
 // JS 版 AIRCRAFT と同じ値。今後は共通 JSON（ue5/data/aircraft.json）から読む予定。
-const AircraftParams& GliderParams();   // 複座練習グライダー（Duo Discus T 相当）
+const AircraftParams& GliderParams();   // Duo Discus T（複座）
 const AircraftParams& DimonaParams();   // SUPER DIMONA TC100
 const AircraftParams* FindAircraft(const std::string& id);
 
