@@ -1,0 +1,190 @@
+# 景観：建物（OSM 約 15,000 棟）・樹木・ヨシ・送電線・橋・目印。
+# 形と配置は Electron 版と同じ生成コード（src/world）で作り、godot/tools/bake_scenery.mjs で書き出したもの：
+#   data/scenery/static.glb    … 建物・橋・送電線など（1 km 四方ごとにまとまったメッシュ）
+#   data/scenery/protos.glb    … 樹木・ヨシなどの形（種類・近く用／遠く用ごとに 1 つ）
+#   data/scenery/instances.*   … それぞれの置き場所と色（Godot では MultiMesh で描く）
+class_name Scenery
+extends Node3D
+
+const DIR := "res://data/scenery/"
+const CELL := 1000.0
+
+var tree_material: ShaderMaterial
+var reed_materials: Array[ShaderMaterial] = []
+var info := {}
+
+
+func build(quality: int) -> void:
+	var f := FileAccess.open(DIR + "instances.json", FileAccess.READ)
+	if f == null:
+		push_warning("景観データがありません（node godot/tools/bake_scenery.mjs）")
+		return
+	info = JSON.parse_string(f.get_as_text())
+	_build_static(quality)
+	_build_instances(quality)
+
+
+# 建物など：距離で消す（遠くは航空写真の模様で十分）
+func _build_static(quality: int) -> void:
+	var sc: PackedScene = load(DIR + "static.glb")
+	if sc == null:
+		return
+	var root := sc.instantiate()
+	root.name = "Static"
+	add_child(root)
+	var bld_range: float = [3000.0, 5500.0, 8000.0, 9000.0][quality]
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		var nm := String(mi.name)
+		mi.visibility_range_end = 30000.0 if nm.begins_with("infra") else bld_range
+		mi.visibility_range_end_margin = 300.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if quality > 0 else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fix_materials(mi.mesh)
+
+
+# glTF の頂点色（屋根の色は航空写真から取ってある）を色として使い、透明な葉・ヨシは切り抜きにする
+var _fixed := {}
+func _fix_materials(mesh: Mesh) -> void:
+	if mesh == null:
+		return
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i)
+		if not (mat is BaseMaterial3D):
+			continue
+		if not _fixed.has(mat):
+			var m := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+			var arr := mesh.surface_get_arrays(i) if mesh is ArrayMesh else []
+			var has_color: bool = arr.size() > Mesh.ARRAY_COLOR and arr[Mesh.ARRAY_COLOR] != null
+			m.vertex_color_use_as_albedo = has_color
+			m.vertex_color_is_srgb = false
+			if m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and m.albedo_texture != null:
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				m.alpha_scissor_threshold = 0.4
+				m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_fixed[mat] = m
+		mesh.surface_set_material(i, _fixed[mat])
+
+
+# 樹木など：形ごと・1 km 四方ごとに MultiMesh。近く用と遠く用は距離で切り替える
+func _build_instances(quality: int) -> void:
+	var sc: PackedScene = load(DIR + "protos.glb")
+	if sc == null:
+		return
+	var protos := sc.instantiate()
+	var meshes := {}
+	for n in protos.find_children("*", "MeshInstance3D", true, false):
+		meshes[String(n.name)] = (n as MeshInstance3D).mesh
+	var bin := FileAccess.get_file_as_bytes(DIR + "instances.bin")
+	var near_range: float = [700.0, 1100.0, 1500.0, 2000.0][quality]
+	var tree_range: float = [2200.0, 3500.0, 5000.0, 7000.0][quality]
+	var keep: float = [0.45, 0.75, 1.0, 1.0][quality]   # 軽量では木を間引く
+	var tree_meshes := []
+	for p in info.protos:
+		if String(p.lod) in ["near", "far"] and meshes.has(p.name):
+			tree_meshes.append(meshes[p.name])
+	tree_material = _make_tree_material(tree_meshes)
+	var off := 0
+	var total := 0
+	for p in info.protos:
+		var count := int(p.count)
+		var mats := bin.slice(off, off + count * 48).to_float32_array()
+		off += count * 48
+		var cols := bin.slice(off, off + count * 12).to_float32_array()
+		off += count * 12
+		var mesh: Mesh = meshes.get(p.name)
+		if mesh == null:
+			continue
+		var lod := String(p.lod)
+		var is_tree := lod == "near" or lod == "far"
+		# 1 km 四方ごとに分ける
+		var cells := {}
+		for i in count:
+			if is_tree and keep < 1.0 and fmod(i * 0.61803398875, 1.0) > keep:
+				continue
+			var x := mats[i * 12 + 9]
+			var z := mats[i * 12 + 11]
+			var key := Vector2i(floori(x / CELL), floori(z / CELL))
+			if not cells.has(key):
+				cells[key] = PackedInt32Array()
+			cells[key].append(i)
+		for key in cells:
+			var ids: PackedInt32Array = cells[key]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = mesh
+			mm.instance_count = ids.size()
+			for k in ids.size():
+				var i := ids[k]
+				var a := i * 12
+				var t := Transform3D(Basis(Vector3(mats[a], mats[a + 1], mats[a + 2]), Vector3(mats[a + 3], mats[a + 4], mats[a + 5]), Vector3(mats[a + 6], mats[a + 7], mats[a + 8])), Vector3(mats[a + 9], mats[a + 10], mats[a + 11]))
+				mm.set_instance_transform(k, t)
+				mm.set_instance_color(k, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]))
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.name = "%s_%d_%d" % [p.name, key.x, key.y]
+			if is_tree:
+				mmi.material_override = tree_material
+				if lod == "near":
+					mmi.visibility_range_end = near_range
+					mmi.visibility_range_end_margin = 60.0
+				else:
+					mmi.visibility_range_begin = near_range
+					mmi.visibility_range_begin_margin = 60.0
+					mmi.visibility_range_end = tree_range
+					mmi.visibility_range_end_margin = 300.0
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 and lod == "near" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				_fix_instanced(mesh)
+				mmi.visibility_range_end = [600.0, 1200.0, 1500.0, 1800.0][quality]
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+			total += ids.size()
+	protos.free()
+	info.instances = total
+
+
+# 木以外（ヨシ・滑走路の目印など）：インスタンスの色を使い、透明部分は切り抜く
+func _fix_instanced(mesh: Mesh) -> void:
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i)
+		if mat is BaseMaterial3D and not _fixed.has(mat):
+			var bm := mat as BaseMaterial3D
+			if bm.albedo_texture != null:
+				# ヨシ・ススキ：葉の板と同じ切り抜き＋風揺れ（全体にインスタンスの色を掛ける）
+				var sm := ShaderMaterial.new()
+				sm.shader = load("res://shaders/tree.gdshader")
+				sm.set_shader_parameter("atlas", bm.albedo_texture)
+				sm.set_shader_parameter("leaf_limit", 1.01)
+				_fixed[mat] = sm
+				reed_materials.append(sm)
+			else:
+				var m := bm.duplicate() as BaseMaterial3D
+				m.vertex_color_use_as_albedo = true
+				m.vertex_color_is_srgb = false
+				_fixed[mat] = m
+		if _fixed.has(mat):
+			mesh.surface_set_material(i, _fixed[mat])
+
+
+# 樹木の材質：1 枚のテクスチャ（葉 3 種＋樹皮＋竹）を全種で共有。葉だけに個体ごとの色を掛け、風で少し揺らす（trees.js と同じ考え方）
+func _make_tree_material(tree_meshes: Array) -> ShaderMaterial:
+	var tex: Texture2D = null
+	for m in tree_meshes:
+		var mat := (m as Mesh).surface_get_material(0)
+		if mat is BaseMaterial3D and (mat as BaseMaterial3D).albedo_texture != null:
+			tex = (mat as BaseMaterial3D).albedo_texture
+			break
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/tree.gdshader")
+	sm.set_shader_parameter("atlas", tex)
+	return sm
+
+
+func set_wind(to: float, speed: float) -> void:
+	var w := Vector2(sin(to), -cos(to)) * speed
+	if tree_material:
+		tree_material.set_shader_parameter("wind", w)
+	for m in reed_materials:
+		m.set_shader_parameter("wind", w * 2.0)

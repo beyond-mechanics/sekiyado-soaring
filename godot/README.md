@@ -12,10 +12,13 @@
 | `core/` | 飛行コア（大気・飛行モデル・航空機曳航・ウインチ曳航）。`src/sim/*.js` の 1 対 1 移植（GDScript） |
 | `scripts/terrain.gd` | 地形。高さの補間は `src/world/terrain.js` と同じ式（滑走路周辺 DEM5＋8 km 四方＋約 300 km 四方の遠景、地球の丸み付き） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
+| `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
+| `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
 | `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |
 | `shaders/` | 地面（航空写真）と遠景（土地被覆の色分け） |
 | `data/` | `assets/data` から写した地図と機体（`node godot/tools/sync_data.mjs` で更新） |
+| `data/scenery/` | 景観の書き出し（`node godot/tools/bake_scenery.mjs --quality 3`。Playwright の Chromium の中で `src/world` をそのまま動かし、glTF と置き場所の bin にする） |
 | `tests/` | JS 版との一致テスト（10 シナリオ） |
 
 座標：x=東・y=上・z=南（m）。JS 版の飛行コアと Godot の座標系が同じなので、変換はありません。
@@ -58,12 +61,18 @@ JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与
 
 ## 画質
 
-ノート PC（内蔵 GPU）でも動くよう、描画は Godot の **Compatibility（OpenGL 3.3）** を使っています。メニューの「画質」で
-軽量（影なし・内部解像度 75%）／標準／高（影 4096・MSAA 4x）を選べます。本人 PC のような強い GPU 向けに、
-将来 Forward+（Vulkan）版を別の書き出し設定として足すこともできます。
+ノート PC（内蔵 GPU）でも動くよう、普段の描画は Godot の **Compatibility（OpenGL 3.3）** です。メニューの「画質」で選べます。
+
+| 画質 | 中身 |
+| --- | --- |
+| 軽量（ノート PC） | 影なし、内部解像度 75%、木を 45% に間引く、建物は 3 km まで |
+| 標準 | 影あり、木 75%、建物 5.5 km まで |
+| 高 | 影 4096・MSAA 4x、木はすべて、建物 8 km まで |
+| 最高（強い GPU） | 描画方式を **Forward+（Vulkan）** に切り替えて起動し直す。遮蔽（SSAO）・間接光（SSIL）・グロー・ボリュームフォグ・影 4 段 |
+
+「最高」は Vulkan が使えない PC では自動で OpenGL に戻ります（その場合は「高」と同じ見た目）。
 
 ## Electron 版からまだ移していないもの
 
-- 建物（OSM 16,000 棟）・樹木・送電線・橋・水面とヨシ
-- 雲（積雲と雲の影）、霞と空の作り込み
-- 室内ビューの計器盤（今は文字の計器）、音、録画、高解像度写真（fetch-gsi）の読み込み
+- 地面の近くの草・土の質感（PBR）、立体雲（レイマーチング）、木の逆光の透け
+- 室内ビューの計器盤（今は文字の計器）、地図、音、録画、高解像度写真（fetch-gsi）の読み込み

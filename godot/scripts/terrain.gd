@@ -32,6 +32,7 @@ var landcover := {}
 var lc_mid: Image = null
 
 var field_elevation := 0.0
+var materials: Array[ShaderMaterial] = []
 
 
 static func _json(file: String) -> Variant:
@@ -128,6 +129,14 @@ func landcover_class(x: float, z: float) -> int:
 	return int(round(lc_mid.get_pixel(i, j).r * 255.0))
 
 
+# 雲の影マップを地面のシェーダーへ渡す
+func set_cloud_shadow(tex: Texture2D, rect: Vector3) -> void:
+	for m in materials:
+		m.set_shader_parameter("cloud_shadow", tex)
+		m.set_shader_parameter("cloud_rect", rect)
+		m.set_shader_parameter("cloud_shadow_on", 1.0)
+
+
 # ---------------- メッシュ ----------------
 
 func build(quality: int) -> void:
@@ -136,6 +145,7 @@ func build(quality: int) -> void:
 		m.shader = load("res://shaders/ground.gdshader")
 		m.set_shader_parameter("photo", load(DATA + tex_file))
 		m.set_shader_parameter("grain", _grain_texture())
+		materials.append(m)
 		return m
 	# 詳細域（航空写真 約 1 m/画素）
 	add_child(_grid_mesh("詳細地形", dxmin, dzmin, dwidth, ddepth, dsegx, dsegz, photo_mat.call("terrain_detail.jpg"), Rect2()))
@@ -147,6 +157,7 @@ func build(quality: int) -> void:
 		var segs := far_n / step
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/far.gdshader")
+		materials.append(m)
 		if landcover.has("grids"):
 			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
 			m.set_shader_parameter("lc_far", load(DATA + "landcover_far.png"))

@@ -16,6 +16,10 @@ uniform vec3 c80 = vec3(0.0481, 0.0615, 0.0846);  // 水面
 uniform vec3 c90 = vec3(0.1385, 0.1385, 0.0975);  // 湿地
 
 varying vec3 world_pos;
+// 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
+uniform sampler2D cloud_shadow : filter_linear, repeat_disable;
+uniform vec3 cloud_rect = vec3(-30000.0, -30000.0, 0.0);   // x, z の左上と 1/幅
+uniform float cloud_shadow_on = 0.0;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -43,6 +47,7 @@ void fragment() {
 	} else {
 		col = class_color(texture(lc_far, (p + lc_half.y) / (2.0 * lc_half.y)).r);
 	}
-	ALBEDO = col;
+	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
+	ALBEDO = col * (1.0 - 0.38 * cs);
 	ROUGHNESS = 1.0;
 }

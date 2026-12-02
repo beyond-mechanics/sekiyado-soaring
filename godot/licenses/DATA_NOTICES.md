@@ -8,7 +8,10 @@
 - **ESA WorldCover 10 m 2021 v200**（CC BY 4.0、AWS Open Data）：遠景（約300km四方）の土地被覆（森・畑・市街地・水面など）に使用。
   © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
   https://esa-worldcover.org/ 　縮小・分類ごとの色付けを加えて使用（scripts/build-far-landcover.mjs）。
+- **OpenStreetMap**（© OpenStreetMap contributors、ODbL 1.0）：建物の輪郭・道路・川と池・樹林・送電線と鉄塔・橋の位置に使用。https://www.openstreetmap.org/copyright
+  Godot 版の景観（godot/data/scenery）は、この OSM データから Electron 版と同じ生成コードで作った派生物です。
 - **関宿滑空場 ご利用の手引き**：滑走路の配置の参考。https://www.sekiyado-gf.jp/?page_id=39
+- **Godot Engine**（MIT License）© Godot Engine contributors。全文は GODOT_LICENSES.txt
 - **three.js**（MIT License）© 2010-2024 three.js authors
 - **Electron**（MIT License）© Electron contributors / GitHub Inc.
 

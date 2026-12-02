@@ -1,0 +1,79 @@
+{
+ "quality": 3,
+ "trees": 42156,
+ "buildings": 15356,
+ "infra": {
+  "towers": 215,
+  "wires": 20773,
+  "bridges": 118,
+  "structures": 3
+ },
+ "statics": 230,
+ "protos": [
+  {
+   "name": "proto_0",
+   "lod": "near",
+   "count": 12541
+  },
+  {
+   "name": "proto_1",
+   "lod": "far",
+   "count": 12541
+  },
+  {
+   "name": "proto_2",
+   "lod": "near",
+   "count": 6194
+  },
+  {
+   "name": "proto_3",
+   "lod": "far",
+   "count": 6194
+  },
+  {
+   "name": "proto_4",
+   "lod": "near",
+   "count": 21359
+  },
+  {
+   "name": "proto_5",
+   "lod": "far",
+   "count": 21359
+  },
+  {
+   "name": "proto_6",
+   "lod": "near",
+   "count": 2062
+  },
+  {
+   "name": "proto_7",
+   "lod": "far",
+   "count": 2062
+  },
+  {
+   "name": "proto_8",
+   "lod": "",
+   "count": 20
+  },
+  {
+   "name": "proto_9",
+   "lod": "",
+   "count": 46196
+  },
+  {
+   "name": "proto_10",
+   "lod": "",
+   "count": 122
+  },
+  {
+   "name": "proto_11",
+   "lod": "",
+   "count": 93
+  },
+  {
+   "name": "proto_12",
+   "lod": "",
+   "count": 2
+  }
+ ]
+}

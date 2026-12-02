@@ -16,6 +16,8 @@ var settings := {
 const SETTINGS_FILE := "user://settings.json"
 
 var terrain: Terrain
+var scenery: Scenery
+var clouds: Clouds
 var atmo: Atmo
 var s: FlightModel.State
 var tow: Tow.State = null
@@ -64,6 +66,8 @@ func _ready() -> void:
 			var kv := a.substr(2).split("=", true, 1)
 			shot_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	_load_settings()
+	if _relaunch_if_needed():
+		return
 	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode"]:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
@@ -75,6 +79,13 @@ func _ready() -> void:
 	terrain.build(settings.quality)
 	add_child(terrain)
 	height = terrain.height
+	scenery = Scenery.new()
+	scenery.name = "Scenery"
+	scenery.build(settings.quality)
+	add_child(scenery)
+	clouds = Clouds.new()
+	clouds.name = "Clouds"
+	add_child(clouds)
 
 	_build_environment()
 	_build_props()
@@ -110,9 +121,12 @@ func _build_environment() -> void:
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	# 環境光は空の青を拾いすぎると航空写真が青白くなるので、少し暖かい灰色を混ぜる
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_color = Color(0.78, 0.76, 0.72)
+	env.ambient_light_sky_contribution = 0.45
+	env.ambient_light_energy = 0.7
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -203,7 +217,10 @@ func _apply_weather() -> void:
 		cfg.hour = settings.hour
 		cfg.thermals = thermals
 	atmo = Atmo.new(cfg)
+	scenery.set_wind(atmo.wind_from + PI, atmo.wind_speed)
 	_set_sun(settings.hour)
+	clouds.build(atmo, height, settings.quality, sun.global_transform.basis.z)
+	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
 	# 上昇気流のガイド（輪）
 	for c in thermal_guide.get_children():
 		c.queue_free()
@@ -487,6 +504,7 @@ func _process(dt: float) -> void:
 		for p in tow_model.props:
 			p.rotate_object_local(Vector3.BACK, dt * 50.0)
 	_draw_lines(plane)
+	clouds.update(s.time, dt)
 	_update_guide()
 	_update_hud()
 	if shot_args.has("shot"):
@@ -660,11 +678,13 @@ func _build_ui() -> void:
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
-	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高"})
+	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
 	start.pressed.connect(func() -> void:
 		_save_settings()
+		if _relaunch_if_needed():
+			return
 		_apply_quality()
 		reset_flight(true))
 	box.add_child(start)
@@ -674,7 +694,7 @@ func _build_ui() -> void:
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
 	var credit := Label.new()
-	credit.text = "地図：国土地理院（航空写真・DEM5A）、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
+	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)
@@ -698,8 +718,43 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 	menu_controls[key] = ob
 
 
+# 画質「最高」は描画方式 Forward+（Vulkan）で動かす。描画方式は起動時にしか選べないので、
+# 違っていれば自分自身を起動し直す（Vulkan が使えない PC では Godot が自動で OpenGL に戻るので、2 回目は起動し直さない）
+func _relaunch_if_needed() -> bool:
+	if OS.has_feature("editor") or shot_args.has("shot") or shot_args.has("relaunched"):
+		return false
+	var want_fp := int(settings.quality) >= 3
+	var is_fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	if want_fp == is_fp:
+		return false
+	var args := PackedStringArray()
+	if want_fp:
+		args.append_array(["--rendering-method", "forward_plus"])
+	args.append_array(["--", "--relaunched"])
+	OS.create_process(OS.get_executable_path(), args)
+	get_tree().quit()
+	return true
+
+
 func _apply_quality() -> void:
 	var q := int(settings.quality)
+	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var env := world_env.environment
+	# Forward+ だけの効果：遮蔽（SSAO）、間接光（SSIL）、まぶしさのにじみ（グロー）、空気遠近（ボリュームフォグ）
+	env.ssao_enabled = fp
+	env.ssao_radius = 1.5
+	env.ssao_intensity = 1.6
+	env.ssil_enabled = fp
+	env.glow_enabled = fp
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.05
+	env.volumetric_fog_enabled = fp
+	env.volumetric_fog_density = 0.00012
+	env.volumetric_fog_albedo = Color(0.82, 0.86, 0.92)
+	env.volumetric_fog_length = 2000.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if fp else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 1200.0 if fp else 600.0
+	sun.shadow_blur = 1.5 if fp else 1.0
 	sun.shadow_enabled = q > 0
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
