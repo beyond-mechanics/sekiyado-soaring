@@ -566,7 +566,7 @@ func _update_hud() -> void:
 	var n := clampi(roundi(absf(vario) * 2.0), 0, 10)
 	bar = ("▲" if vario >= 0.0 else "▼").repeat(n)
 	var lines := PackedStringArray([
-		"速度  %3d km/h   トリム %d km/h" % [roundi(s.ias * 3.6), roundi(s.trim * 3.6)],
+		"速度  %3d km/h   トリム %d km/h" % [roundi((s.airspeed if tow != null and tow.attached else s.ias) * 3.6), roundi(s.trim * 3.6)],
 		"高度  %4d m（対地）  %4d m（標高）" % [roundi(agl), roundi(s.y)],
 		"昇降  %+.1f m/s  %s" % [vario, bar],
 		"バンク %+3d°  機首方位 %03d°" % [roundi(rad_to_deg(s.bank)), posmod(roundi(rad_to_deg(s.heading)), 360)],
