@@ -43,7 +43,7 @@ export function makeCockpit(handle, type) {
   const asiT = range(40, 280, 10, 40, v => v), altT = range(0, 1000, 20, 100, v => v / 100), varT = range(-5, 5, 0.5, 1, v => Math.abs(v)), rpmT = range(0, 6000, 250, 1000, v => v / 1000);
 
   return {
-    setVisible(v) { panel.visible = shield.visible = yaw.visible = v; },
+    setVisible(v) { panel.visible = shield.visible = yaw.visible = v; if (handle.parts.selfPilot) handle.parts.selfPilot.visible = !v; },
     update(s, agl, alt, units) {
       g.fillStyle = '#25292c'; g.fillRect(0, 0, W, H);
       g.fillStyle = '#2d3236'; g.fillRect(10, 10, W - 20, H - 20);

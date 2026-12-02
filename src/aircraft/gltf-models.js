@@ -74,8 +74,9 @@ export function makeAircraftFromGLB({ lod0, lod1 }, quality = 2, type = 'glider'
   // 床（胴体より細くして外へ突き出さないように）
   const [tw, th, tl, tx, ty, tz] = cab.tub;
   const tub = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tl), im.tub); tub.position.set(tx, ty, tz); group.add(tub);
-  for (const p of cab.pilots) group.add(pilot(im, ...p));
-  const parts = { ailerons: ctl.ailerons, brakes: ctl.brakes, wheels: ctl.wheels, eye: new THREE.Vector3(...cab.eye) };
+  const pilots = cab.pilots.map(p => { const m = pilot(im, ...p); group.add(m); return m; });
+  // 1 人目は目の位置に座る本人。コックピット視点では隠す（頭の内側が画面をふさぐため）
+  const parts = { ailerons: ctl.ailerons, brakes: ctl.brakes, wheels: ctl.wheels, eye: new THREE.Vector3(...cab.eye), selfPilot: pilots[0] };
   if (ctl.eye) parts.eye.copy(ctl.eye.position);
   parts.panel = new THREE.Group(); parts.panel.position.copy(ctl.panel ? ctl.panel.position : new THREE.Vector3(...cab.panel)); group.add(parts.panel);
   // プロペラの回転円（高回転で羽根の代わりに薄い円盤を見せる）

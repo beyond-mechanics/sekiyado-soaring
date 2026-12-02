@@ -357,6 +357,10 @@ function updateCamera(dt) {
   const L = input.look, g = visual => visual.group;
   const P = plane.group;
   camera.fov = 60 / L.zoom;
+  if (camMode === 9 && dbgView) {
+    // 画面確認用の固定カメラ（window.__dbg.view）
+    camera.position.set(...dbgView.from); camera.up.copy(UP); camera.lookAt(...dbgView.to); camera.fov = dbgView.fov || 50; return;
+  }
   if (camMode === 1) {
     // コックピット
     camera.fov = 72 / L.zoom;
@@ -419,7 +423,7 @@ function winchReleased(reason) {
   $('towHud').hidden = true; $('thermalHud').hidden = false;
   releaseMsg = s.time + 7; winchMsg = reason;
 }
-let winchMsg = '';
+let winchMsg = '', dbgView = null;
 
 // ウインチの索：張っているときはほぼ直線、緩むと垂れる。外れた後は小さな落下傘で降りながら巻き取られる
 function updateCable(visual, dt) {
@@ -590,7 +594,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && act
 // 診断用（開発者ツールから参照）
 window.__sim = () => s && { t: s.time, x: s.x, y: s.y, z: s.z, agl: s.y - height(s.x, s.z) - s.a.gearH, v: s.airspeed, ias: s.ias, beta: s.beta, bank: s.bank, winch: winch && { attached: winch.attached, tension: winch.tension, angle: winch.angle }, te: s.te, onGround: s.onGround, active, paused };
 // 自動テスト・画面確認用（状態の参照と視点の切り替え）
-window.__dbg = { get s() { return s; }, get winch() { return winch; }, get infra() { return infrastructure?.info; }, get infraGroup() { return infrastructure?.group; }, setCam(m) { camMode = m; }, input, get height() { return height; } };
+window.__dbg = { get s() { return s; }, get winch() { return winch; }, get infra() { return infrastructure?.info; }, get infraGroup() { return infrastructure?.group; }, setCam(m) { camMode = m; }, view(from, to, fov) { dbgView = { from, to, fov }; camMode = 9; }, input, get height() { return height; } };
 aircraftChanged();
 init();
 requestAnimationFrame(frame);

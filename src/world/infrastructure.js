@@ -137,7 +137,14 @@ function buildPower(group, osm, height, quality) {
     group.add(m); meshes.push(m);
   }
   const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
-  const wl = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x2f3437, transparent: true, opacity: 0.85 }));
+  // 電線は 1 画素の線なので、遠くで重なると黒い帯になる。距離で薄くし（実物も 2 km 先ではほぼ見えない）、空に溶ける色にする
+  const wireMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uColor: { value: new THREE.Color(0x3c4247) } },
+    vertexShader: 'varying float vDist; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vDist = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 uColor; varying float vDist; void main() { float a = 0.8 * (1.0 - smoothstep(250.0, 1800.0, vDist)); if (a < 0.01) discard; gl_FragColor = vec4(uColor, a); }'
+  });
+  const wl = new THREE.LineSegments(wg, wireMat);
   group.add(wl);
   return { towers: placed.size, wires: wire.length / 6 };
 }
