@@ -40,7 +40,7 @@ function packNormalRough(nIm, rIm) {
 }
 
 // 素材マスク：R = 舗装、G = 土（畑・未舗装路）、B = 芝・草地（滑走路・河川敷・公園）
-function makeMaterialMask(osm, rect, size) {
+export function makeMaterialMask(osm, rect, size) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   const g = c.getContext('2d'), sx = size / rect.width, sz = size / rect.depth;
   const P = ([x, z]) => [(x - rect.xmin) * sx, (z - rect.zmin) * sz];

@@ -61,8 +61,9 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 	material = ShaderMaterial.new()
 	material.shader = load("res://shaders/cloud.gdshader")
 	material.set_shader_parameter("puff", _puff_texture())
-	# Compatibility ではグローが無く雲が灰色っぽく見えるので少し明るくする
-	material.set_shader_parameter("bright", 1.0 if RenderingServer.get_current_rendering_method() == "forward_plus" else 1.12)
+	# 雲は露出の絞り（main.gd）を打ち消して白さを保つ。Compatibility はグローが無く灰色っぽいのでさらに明るく
+	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	material.set_shader_parameter("bright", 0.95 / 0.88 if fp else 1.12 / 0.8 * 0.85)
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = material
@@ -95,15 +96,27 @@ func update(time: float, dt: float) -> void:
 			c.grow = clampf(ph.env * 1.3, 0.0, 1.0) * reached
 			c.ox = ph.ox
 			c.oz = ph.oz
+	# 半透明の板は奥から順に描かないと、奥の暗い板が手前の明るい板の上に灰色のまだらを作るので、カメラから遠い順に並べ直す
+	var cam := get_viewport().get_camera_3d()
+	var eye := cam.global_position if cam else Vector3.ZERO
+	var order := range(puffs.size())
+	var dist := PackedFloat32Array()
+	dist.resize(puffs.size())
 	for i in puffs.size():
+		var p: Dictionary = puffs[i]
+		var c: Dictionary = p.c
+		dist[i] = Vector2(c.x + c.get("ox", 0.0) + p.dx - eye.x, c.z + c.get("oz", 0.0) + p.dz - eye.z).length_squared() + (p.y - eye.y) * (p.y - eye.y)
+	order.sort_custom(func(a, b): return dist[a] > dist[b])
+	for k in puffs.size():
+		var i: int = order[k]
 		var p: Dictionary = puffs[i]
 		var c: Dictionary = p.c
 		var g: float = c.grow
 		var x: float = c.x + c.get("ox", 0.0) + p.dx
 		var z: float = c.z + c.get("oz", 0.0) + p.dz
 		var s: float = p.s * (0.35 + 0.65 * g) if g > 0.02 else 0.0
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(x, p.y - (1.0 - g) * 80.0 * p.hr, z)))
-		mm.set_instance_custom_data(i, Color(s, s * 0.8, p.rot, p.hr))
+		mm.set_instance_transform(k, Transform3D(Basis.IDENTITY, Vector3(x, p.y - (1.0 - g) * 80.0 * p.hr, z)))
+		mm.set_instance_custom_data(k, Color(s, s * 0.8, p.rot, p.hr))
 	_update_shadow()
 
 
@@ -153,7 +166,7 @@ func _puff_texture() -> ImageTexture:
 			var ny := (y + 0.5) / S * 2.0 - 1.0
 			var r := sqrt(nx * nx + ny * ny)
 			var n := nz.get_noise_2d(x, y) * 0.5 + 0.5
-			var radial := maxf(0.0, 1.0 - r * (0.95 + (0.5 - n) * 0.55))
+			var radial := maxf(0.0, 1.0 - r * (0.95 + (0.5 - n) * 0.35))
 			var rim := smoothstep(0.0, 0.2, 1.0 - r)
 			var alpha := pow(minf(1.0, radial * 1.45), 1.65) * rim
 			img.set_pixel(x, y, Color(n, radial, 0.0, alpha))

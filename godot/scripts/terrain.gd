@@ -140,11 +140,16 @@ func set_cloud_shadow(tex: Texture2D, rect: Vector3) -> void:
 # ---------------- メッシュ ----------------
 
 func build(quality: int) -> void:
+	var pbr := _load_ground_detail() if quality >= 1 else {}
 	var photo_mat := func(tex_file: String) -> ShaderMaterial:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/ground.gdshader")
 		m.set_shader_parameter("photo", load(DATA + tex_file))
 		m.set_shader_parameter("grain", _grain_texture())
+		if pbr.size() > 0:
+			for k in pbr:
+				m.set_shader_parameter(k, pbr[k])
+			m.set_shader_parameter("pbr_on", 1.0)
 		materials.append(m)
 		return m
 	# 詳細域（航空写真 約 1 m/画素）
@@ -236,6 +241,27 @@ func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: fl
 
 # 近くで見たときの草地のざらつき（手続き生成のノイズ）
 var _grain: NoiseTexture2D = null
+# 地面の近くの質感：写真ベースの素材（芝・土・舗装。Poly Haven、CC0）を、OSM から作った素材マスクと航空写真の緑で塗り分ける。
+# 色は航空写真のまま、素材は「明るさのゆらぎ」と凹凸だけを足す（src/world/ground.js と同じ考え方）
+func _load_ground_detail() -> Dictionary:
+	var u := {}
+	for k in ["grass", "soil", "asphalt"]:
+		var a: Texture2D = load(DATA + "pbr/%s_albedo.jpg" % k)
+		var n: Texture2D = load(DATA + "pbr/%s_normal.jpg" % k)
+		if a == null or n == null:
+			return {}
+		u["pbr_%s" % k] = a
+		u["pbr_%s_n" % k] = n
+	var info: Variant = _json("scenery/instances.json")
+	var mask: Texture2D = load(DATA + "scenery/ground_mask.png") if ResourceLoader.exists(DATA + "scenery/ground_mask.png") else null
+	if mask and info is Dictionary and info.has("mask_rect"):
+		var r: Array = info.mask_rect
+		u["pbr_mask"] = mask
+		u["pbr_mask_rect"] = Vector4(r[0], r[1], 1.0 / r[2], 1.0 / r[3])
+		u["pbr_mask_on"] = 1.0
+	return u
+
+
 func _grain_texture() -> NoiseTexture2D:
 	if _grain == null:
 		var nz := FastNoiseLite.new()

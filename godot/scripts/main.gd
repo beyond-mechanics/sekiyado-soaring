@@ -741,6 +741,10 @@ func _apply_quality() -> void:
 	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
 	var env := world_env.environment
 	# Forward+ だけの効果：遮蔽（SSAO）、間接光（SSIL）、まぶしさのにじみ（グロー）、空気遠近（ボリュームフォグ）
+	# Electron 版（露出 0.42〜0.54）より地面が明るく白っぽく見えていたので露出を下げる。Compatibility はさらに明るく出るので強めに
+	env.tonemap_exposure = 0.88 if fp else 0.8
+	for m in terrain.materials:
+		m.set_shader_parameter("photo_grade", Vector3(1.08, 1.0, 1.0) if fp else Vector3(1.1, 0.72, 0.95))
 	env.ssao_enabled = fp
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.6
