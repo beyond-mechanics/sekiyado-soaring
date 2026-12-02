@@ -39,6 +39,7 @@ var guide_rings := []
 var active := false
 var paused := false
 var cam_mode := 0
+var cockpits := {}
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var ctl := FlightModel.Input3.new()
@@ -92,6 +93,7 @@ func _ready() -> void:
 	for k in ["glider", "dimona"]:
 		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", settings.quality)
 		add_child(models[k])
+		cockpits[k] = Cockpit.create(models[k], k)
 	tow_model = AircraftVisual.create("super_dimona", 0)
 	tow_model.name = "TowPlane"
 	add_child(tow_model)
@@ -495,6 +497,10 @@ func _process(dt: float) -> void:
 		camera.look_at_from_position(p + Vector3(cos(t) * 16.0, 3.2, sin(t) * 16.0), p + Vector3(0, 0.8, 0), Vector3.UP)
 	else:
 		plane.apply(s, 0.0 if paused else dt)
+		for k in cockpits:
+			cockpits[k].visible = cam_mode == 1 and k == s.type
+		# 高度計は滑空場の気圧に合わせた QFE
+		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		_update_camera(dt, plane)
 	# 曳航機
 	tow_model.visible = tow != null and (tow.attached or tow.depart_time < 25.0)
@@ -520,7 +526,7 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 		1:
 			# コックピット
 			camera.fov = 72.0 / look.z
-			camera.position = plane.to_global(plane.eye)
+			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
 			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x, 0.0), EULER_ORDER_YXZ)
 		2:
 			# 外部：マウスで機体の周りを回る

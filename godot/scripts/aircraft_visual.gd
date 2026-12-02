@@ -11,6 +11,7 @@ var rudders: Array[Node3D] = []
 var props: Array[Node3D] = []
 var eye := Vector3(0, 0.5, -2.55)        # 操縦席の目の位置（機体座標）
 var tow_hook := Vector3(0, -0.36, -3.55)
+var panel := Vector3.ZERO               # 計器盤の位置（glTF に panel があれば）
 var _rest := {}                          # 部品の初期の姿勢
 var _brake_k := 0.0
 
@@ -44,6 +45,8 @@ func _collect(n: Node) -> void:
 			rudders.append(n3)
 		elif nm == "eye_front" or nm == "eye_left":
 			eye = n3.position
+		elif nm == "panel":
+			panel = n3.position
 		elif nm == "tow_hook":
 			tow_hook = n3.position
 		_rest[n3] = n3.transform
