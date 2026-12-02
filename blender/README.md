@@ -27,7 +27,26 @@ python blender/aircraft/duo_discus_t.py --out assets/data/models
 - `--render`：Cycles でプレビュー画像（`--views front34,side,nose,rear34`、`--samples`）
 - シム（three.js）での見え方は `node scripts/model-preview/run.mjs renders/model-preview`（Playwright が必要）で、従来の形と並べて撮れます。`TYPE=dimona` でディモナ、`TYPE=props VIEWS=pist,sock` で小物。
 
-GitHub Actions の「Blender models」が、`blender/` を変えたブランチで Blender 4.2 LTS と 5.2 LTS の両方で実行し、`.glb` とプレビューを成果物に残します。
+- `--size`：焼き込むテクスチャの大きさ（既定 2048。LOD1 はその 1/4）。`--no-bake` で焼き込みを省くと数十秒で終わります（形だけ確かめるとき）
+- Godot での見え方は `godot --path godot -s res://tools/model_preview.gd -- duo_discus_t 出力先 "" agx`（Compatibility 描画、空と太陽は main.gd と同じ）
+
+GitHub Actions の「Blender models」は手動実行だけです（使用量の節約）。Actions タブから Run workflow で Blender 4.2 LTS と 5.2 LTS の両方で実行し、`.glb` とプレビューを成果物に残します。
+
+## 表面の焼き込み（`surface.py`）
+
+両機とも、塗装面（ガラス・タイヤ・金属・内装以外）を 1 枚のテクスチャにまとめて焼きます。glTF の標準の材質（ベースカラー・ざらつき・法線マップ・クリアコート）だけなので、three.js・Godot・UE5 のどれでも同じに見えます。
+
+1. 塗装面を UV 展開して 1 枚のアトラスに
+2. Cycles で位置・法線・接線・部品の種類・元の色・ざらつき・AO をテクセルごとに焼く
+3. numpy で、機体ごとの `surface_features(S)` が汚れや線を描く（`S.bugs`（前縁の虫）・`S.line`（パネルラインの溝）・`S.screws`（ビス）・`S.grime`（流れ方向のすじ汚れ）・`S.paint`（テープ・シール・滑り止め））
+4. 溝やビスの高さの勾配から接空間の法線マップを作る
+
+1 機 2048 px で 10 分ほど（4 コアの CPU）。描く内容の座標はシム座標（m）なので、場所を直すときはスクリプトの数字を変えるだけです。
+
+## 操縦席の中と主翼の骨
+
+- `interior`：キャノピーから見える範囲の内壁・座席・計器盤のフード・パイロット 2 名（`pilot_1`＝本人（前席・左席）、`pilot_2`）。コックピット視点では `pilot_1` の頭を隠す（目が頭の中にあるため）。three.js 版は glTF に `interior` があれば自前の内装を作らない
+- `wing_rig`：主翼のしなり用の骨 `wing_L_0..3`・`wing_R_0..3`（根元→翼端）。ローカル Y が翼幅方向（外向き）、**ローカル X まわりの正の回転で翼端が上がる**。補助翼は 3 番目の骨（`_2`）、エアブレーキは Duo が `_1`、Dimona が `_0` に付いて一緒に動く。休みの姿勢は飛行中 1 g のたわみ（Duo は翼端で約 0.34 m 上がった形）
 
 ## 決まりごと（ほかの機体・小物を足すとき）
 
@@ -36,6 +55,6 @@ GitHub Actions の「Blender models」が、`blender/` を変えたブランチ�
 - **動く部品**：名前つきのノードにし、原点をヒンジ上に、ローカル X（方向舵はローカル Y）をヒンジ軸に合わせる。名前は `aileron_L/R`・`elevator`・`rudder`・`airbrake_L/R`（ローカル Y にせり上がる。移動量は extras の `travel`）・`wheel_*`・`prop`（ローカル Z が回転軸）・`sock_pivot`／`sock_seg_*`（吹き流し）。
 - **共通部品**：`common.py` の `canopy_fuselage`（キャノピーの縁・塗り分け・帯がメッシュの辺に一致する胴体）、`wheel`、`hinge_frame`／`place_hinged`、小物用の `run_object_script`。
 - **LOD**：LOD0（近く・コックピット用）と LOD1（遠景・画質「低」用、LOD0 の 1/5 程度）を必ず両方。LOD1 のノード名は `名前_LOD1`（UE5 の命名と同じ）。
-- **マテリアル**：Principled BSDF の基本色・粗さ・金属・クリアコート・アルファだけ（glTF の metallic-roughness と KHR_materials_clearcoat に載る範囲）。テクスチャを使うときは 2K まで。
+- **マテリアル**：Principled BSDF の基本色・粗さ・金属・クリアコート・アルファだけ（glTF の metallic-roughness と KHR_materials_clearcoat に載る範囲）。テクスチャを使うときは 2K まで。キャノピーの材質名は `canopy_glass` にする（Godot はこの名前でフレネルのガラス `godot/materials/canopy_glass.tres` に差し替える）。
 - **写真**：参考にした部員の写真はリポジトリにもビルドにも入れない（顔が写っているため）。登録記号（JA…）も入れない。
 - **寸法**：公開諸元と写真からの目測で作る近似形状。メーカー図面や市販モデルの複製はしない。

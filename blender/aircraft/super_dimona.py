@@ -17,7 +17,9 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import common as C  # noqa: E402
+import surface as SF  # noqa: E402
 from common import sim  # noqa: E402
+import numpy as np  # noqa: E402
 
 V = Vector
 
@@ -86,7 +88,7 @@ def canopy_limit(z):
 
 def materials():
     return {
-        'white': C.principled('gelcoat_white', (0.86, 0.86, 0.83), rough=0.18, coat=0.6, coat_rough=0.05),
+        'white': C.principled('gelcoat_white', (0.80, 0.80, 0.775), rough=0.18, coat=0.6, coat_rough=0.05),
         'red': C.principled('stripe_red', (0.30, 0.035, 0.025), rough=0.25, coat=0.5),
         'glass': C.principled('canopy_glass', (0.02, 0.028, 0.034), rough=0.02, alpha=0.40),
         'frame': C.principled('canopy_frame', (0.02, 0.02, 0.022), rough=0.45),
@@ -97,6 +99,7 @@ def materials():
         'dark': C.principled('intake_dark', (0.03, 0.03, 0.035), rough=0.7),
         'prop': C.principled('prop_white', (0.80, 0.80, 0.78), rough=0.3, coat=0.4),
         'tip': C.principled('prop_tip_red', (0.70, 0.04, 0.03), rough=0.35),
+        'antenna': C.principled('antenna_black', (0.02, 0.02, 0.02), rough=0.5),
     }
 
 
@@ -318,6 +321,134 @@ def build_decals(M, fuselage):
     return out
 
 
+# ---------------- 細部（形） ----------------
+def build_antenna(M):
+    """胴体上面、キャノピーの後ろの VHF アンテナ（後ろへ寝かせた細い棒）。"""
+    z0 = 0.55
+    _, yt, _ = fuse_at(z0)
+    base = C.box('antenna_base', 0.035, 0.012, 0.07, M['antenna'], bevel=0.004)
+    base.location = sim(0, yt + 0.004, z0)
+    whip = C.tube('antenna_whip', [V((0, yt + 0.005, z0)), V((0, yt + 0.22, z0 + 0.10)), V((0, yt + 0.40, z0 + 0.20))], 0.0035, 6, M['antenna'])
+    return [base, whip]
+
+
+# ---------------- 細部（表面の焼き込み） ----------------
+def part_of(ob):
+    n = ob.name.split('.')[0].replace('_LOD1', '')
+    if n.startswith('fuselage'):
+        return 1
+    if n.startswith('wing_'):
+        return 2
+    if n.startswith(('aileron', 'elevator', 'rudder')):
+        return 3
+    if n.startswith(('fin', 'stab', 'tail_bullet')):
+        return 4
+    if n.startswith('winglet'):
+        return 5
+    if n.startswith('airbrake'):
+        return 7
+    if n.startswith(('spinner', 'blade', 'prop')):
+        return 8
+    return 6
+
+
+def _fuse_np(z):
+    zs = [f[0] for f in FUSE]
+    return (np.interp(z, zs, [f[1] for f in FUSE]), np.interp(z, zs, [f[2] for f in FUSE]), np.interp(z, zs, [f[3] for f in FUSE]))
+
+
+def _wing_np(ax):
+    xs = [w['x'] for w in WING]
+    return np.interp(ax, xs, [w['z'] for w in WING]), np.interp(ax, xs, [w['c'] for w in WING])
+
+
+def surface_features(S):
+    ss = SF.smoothstep
+    x, y, z, N = S.x, S.y, S.z, S.N
+    ax = np.abs(x)
+    fu, wing, tail, wl, other, prop = (S.where(1), S.where(2), S.where(4), S.where(5), S.where(6), S.where(8))
+    up, down, side = N[:, 1] > 0.35, N[:, 1] < -0.2, np.abs(N[:, 0]) > 0.55
+    rx, yt, yb = _fuse_np(z)
+    yc = yb + 0.46 * (yt - yb)
+    S.bugs(np.where(prop, 1.4, np.where(fu, 0.4, np.where(other, 0.0, 1.0))))
+    # カウル：上下の合わせ目（側面の中ほど）とビス
+    cowl = fu & (z < COWL_PAINT) & (z > -3.05)
+    S.line(y - yc, mask=cowl & side)
+    t = np.mod((z + 3.0) / 0.075, 1.0) - 0.5
+    S.screws(ss(0.0045, 0.0025, np.hypot(y - yc - 0.016, t * 0.075)), mask=cowl & side)
+    # カウル後端の継ぎ目に沿ったビス（周方向に 6 cm おき）
+    ang = np.arctan2(y - yc, np.maximum(ax, 1e-4)) * np.maximum(rx, 0.2)
+    dz = z - (COWL_PAINT - 0.018)
+    d = np.hypot(dz, (np.mod(ang / 0.06, 1.0) - 0.5) * 0.06)
+    S.screws(ss(0.0045, 0.0025, d), mask=fu & (np.abs(dz) < 0.01))
+    # 給油口（左側、キャノピーの後ろ）とオイル点検口（カウル上面）
+    d = np.hypot(y - (yt - 0.08), z - 0.25)
+    m = fu & (x < 0) & side
+    S.line(d - 0.035, mask=m); S.line(d - 0.022, width=0.0015, mask=m)
+    S.paint((0.55, 0.55, 0.56), ss(0.02, 0.018, d) * m, rough=0.35)
+    m = cowl & up
+    S.line(SF_rect(x, z + 2.55, 0.07, 0.05), mask=m)
+    # 静圧孔と救助用の赤い三角
+    d = np.hypot(y - yc, z - 1.5)
+    S.line(d - 0.009, width=0.0008, mask=fu & side)
+    S.paint((0.03, 0.03, 0.03), ss(0.0035, 0.002, d) * (fu & side))
+    tz, ty = -1.85, 0.30
+    tri = (y > ty - 0.03) & (y < ty + 0.035) & (np.abs(z - tz) < (ty + 0.035 - y) * 0.75)
+    S.paint((0.78, 0.06, 0.03), (tri & fu & side) * 1.0, rough=0.3)
+    # 主翼付け根：テープと、乗り降りで踏む黒い滑り止め（左右とも）
+    zl, c = _wing_np(ax)
+    f = (z - zl) / np.maximum(c, 0.1)
+    S.paint((0.90, 0.905, 0.91), (wing & (ax < 0.70) & (ax > 0.62)) * 0.9, rough=0.42, height=0.00025)
+    walk = wing & up & (ax > 0.72) & (ax < 1.05) & (f > 0.12) & (f < 0.62)
+    grit = SF.fbm(S.P * 6.0, 3, 77)
+    S.paint((0.05, 0.05, 0.052), walk * 1.0, rough=0.9, height=0.0004)
+    S.base = np.where(walk[:, None], S.base * (0.95 + 0.1 * grit[:, None]), S.base)   # 靴ですれたむら
+    # 主翼下面の点検口（丸いふたと 6 本のビス）
+    for hx in (1.25, 3.70, 5.80):
+        hz = np.interp(hx, [w['x'] for w in WING], [w['z'] for w in WING]) + 0.40 * np.interp(hx, [w['x'] for w in WING], [w['c'] for w in WING])
+        d = np.hypot(ax - hx, z - hz)
+        m = wing & down
+        S.line(d - 0.065, mask=m)
+        a = np.arctan2(z - hz, ax - hx)
+        sd = np.hypot(d - 0.05, (np.mod(a / (np.pi / 3), 1.0) - 0.5) * (np.pi / 3) * 0.05)
+        S.screws(ss(0.0045, 0.0025, sd), mask=m)
+    # 排気のすす（右下の排気管の出口から後ろへ）と、カウル下面のオイルのにじみ
+    soot = ss(2.2, -2.05, z) * ss(-2.15, -1.95, z) * np.exp(-((x - 0.13) / (0.10 + 0.08 * np.clip(z + 2.05, 0, 3))) ** 2)
+    S.grime(soot * 0.8 * (fu & (N[:, 1] < 0.1)), color=(0.10, 0.095, 0.09), streak=(40.0, 40.0, 3.0), seed=61)
+    S.grime(0.2 * (cowl & down), color=(0.30, 0.24, 0.12), seed=62)
+    # 前輪・主輪の泥はね
+    S.grime(ss(-0.4, -2.3, z) * ss(-2.45, -2.2, z) * 0.35 * (fu & down), seed=63)
+    S.grime(ss(1.5, 0.0, z) * ss(-0.1, 0.15, z) * 0.35 * (fu & down), seed=64)
+    S.grime(0.6 * (other & (N[:, 1] < 0.3)), seed=65)
+    S.grime(ss(3.0, 0.8, ax) * 0.05 * (wing & down), seed=66)
+
+
+def SF_rect(u, v, hu, hv):
+    qu, qv = np.abs(u) - hu, np.abs(v) - hv
+    return np.hypot(np.maximum(qu, 0), np.maximum(qv, 0)) + np.minimum(np.maximum(qu, qv), 0)
+
+
+def rig(root, col, suf):
+    objs = {o.name.split('.')[0]: o for o in col.objects}
+
+    def g(n):
+        return objs[n + suf]
+
+    parts = {s: [g(f'wing_inner_{s}'), g(f'wing_outer_{s}'), g(f'wing_tip_{s}'), g(f'winglet_{s}')] for s in 'LR'}
+    attach = {s: [(g(f'aileron_{s}'), 2), (g(f'airbrake_{s}'), 0)] for s in 'LR'}
+
+    def z_of(x):
+        p = C.lerp_stations(WING, x)
+        return p['z'] + 0.4 * p['c']
+
+    arm = SF.wing_rig(root, 'wing_rig' + suf, [WING[0]['x'], BRAKE[1], AIL[0], AIL[1], WING[-1]['x']], parts, attach,
+                      WING[-1]['x'], dihedral, z_of)
+    for c in list(arm.users_collection):
+        c.objects.unlink(arm)
+    col.objects.link(arm)
+    return arm
+
+
 def build(detail=True):
     M = materials()
     col = C.collection('SuperDimona_' + ('LOD0' if detail else 'LOD1'))
@@ -327,6 +458,8 @@ def build(detail=True):
     kc, kb, rows, m, nspan = (12, 28, 80, 22, 24) if detail else (4, 12, 28, 9, 8)
     fuse = build_fuselage(M, kc, kb, rows)
     objs = [fuse]
+    objs += C.cabin(fuse, [('pilot_1', (-0.3, 0.12, -0.85), 'cloth', 'cap'), ('pilot_2', (0.3, 0.12, -0.85), 'cloth2', 'cap2')],
+                    [((0, 0.42, -1.5), 0.78, 0.25)], (CANOPY[0] - 0.3, CANOPY[1] + 0.4), detail)
     for side in (-1, 1):
         objs += build_wing(M, side, m, nspan)
         objs += build_airbrake(M, side, detail)
@@ -339,7 +472,7 @@ def build(detail=True):
         if o.parent is None:
             o.parent = root
     if detail:
-        for d in build_decals(M, fuse):
+        for d in build_decals(M, fuse) + build_antenna(M):
             for c in d.users_collection:
                 c.objects.unlink(d)
             col.objects.link(d); d.parent = root
@@ -360,18 +493,34 @@ def main(argv):
     ap.add_argument('--render', default=None)
     ap.add_argument('--views', default='front34,side,nose,rear34')
     ap.add_argument('--samples', type=int, default=96)
+    ap.add_argument('--size', type=int, default=2048)
+    ap.add_argument('--tex', default=None)
+    ap.add_argument('--no-bake', action='store_true')
     a = ap.parse_args(argv)
+    if a.tex is None:
+        import tempfile
+        a.tex = tempfile.mkdtemp(prefix='dimona_tex_')
     C.reset_scene()
     r0, c0 = build(True)
     r1, c1 = build(False)
     for o in c1.objects:
         o.name = o.name.split('.')[0].replace('_lod1', '') + '_LOD1'
+    if not a.no_bake:
+        keep = SF.KEEP + C.CABIN_KEEP + ('antenna_black', 'prop_white', 'prop_tip_red')
+        SF.bake([r0], 'super_dimona', a.tex, a.size, surface_features, part_of, keep=keep, hide=[c1])
+        SF.bake([r1], 'super_dimona_lod1', a.tex, a.size // 4, surface_features, part_of, keep=keep, normal=False, ao_samples=24, hide=[c0])
+    rig(r0, c0, '')
+    rig(r1, c1, '_LOD1')
     os.makedirs(a.out, exist_ok=True)
     C.export_glb(os.path.join(a.out, 'super_dimona.glb'), [r0])
     C.export_glb(os.path.join(a.out, 'super_dimona_lod1.glb'), [r1])
     print(f'[super_dimona] LOD0 {C.triangle_count([r0]):,} tris, LOD1 {C.triangle_count([r1]):,} tris')
     if a.blend:
         c1.hide_render = True; c1.hide_viewport = True
+        try:
+            bpy.ops.file.pack_all()
+        except Exception:
+            pass
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.blend))
     if a.render:
         c1.hide_render = True
@@ -382,3 +531,5 @@ def main(argv):
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
     main(argv)
+    sys.stdout.flush()
+    os._exit(0)      # bpy モジュールとして動かしたとき、終了処理で落ちることがあるため
