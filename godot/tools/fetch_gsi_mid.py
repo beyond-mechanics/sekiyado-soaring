@@ -46,6 +46,32 @@ def get(t):
     return t, None
 
 
+def match_wide(img):
+    """8 km 四方の写真（terrain_wide.jpg）と重なる部分の色の平均・ばらつきを、チャンネルごとにそちらへ合わせる
+    （境目で色や明るさが急に変わらないように）。"""
+    wide = Image.open(os.path.join(DATA, 'terrain_wide.jpg')).convert('RGB').resize((512, 512))
+    W = img.width
+    k = W / (2 * HALF)
+    box = (round((meta['xmin'] + HALF) * k), round((meta['zmin'] + HALF) * k),
+           round((meta['xmin'] + meta['size'] + HALF) * k), round((meta['zmin'] + meta['size'] + HALF) * k))
+    part = img.crop(box).resize((512, 512))
+    bands = []
+    for c in range(3):
+        a = list(part.split()[c].getdata())
+        b = list(wide.split()[c].getdata())
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        sa = (sum((v - ma) ** 2 for v in a) / len(a)) ** 0.5
+        sb = (sum((v - mb) ** 2 for v in b) / len(b)) ** 0.5
+        g = sb / max(1.0, sa)
+        print(f'  色合わせ ch{c}: 平均 {ma:.1f}→{mb:.1f}、ばらつき ×{g:.2f}')
+        bands.append(img.split()[c].point(lambda v, ma=ma, mb=mb, g=g: max(0, min(255, round((v - ma) * g + mb)))))
+    return Image.merge('RGB', bands)
+
+
+if __name__ != '__main__':
+    raise SystemExit
+
+
 mosaic = Image.new('RGB', ((t1[0] - t0[0]) * 256, (t1[1] - t0[1]) * 256), (90, 100, 80))
 missing = 0
 with ThreadPoolExecutor(4) as ex:
@@ -66,6 +92,7 @@ for c, band in enumerate(img.split()):
     lo, hi = h[int(len(h) * 0.005)], h[min(len(h) - 1, int(len(h) * 0.995))]
     bands.append(band.point(lambda v, lo=lo, hi=hi: max(0, min(255, round((v - lo) * 255 / max(1, hi - lo))))))
 img = Image.merge('RGB', bands)
+img = match_wide(img)
 out = os.path.join(DATA, 'terrain_mid.jpg')
 img.save(out, quality=88)
 json.dump({'file': 'terrain_mid.jpg', 'zoom': Z, 'rect': [-HALF, -HALF, 2 * HALF], 'width': img.width, 'height': img.height,
