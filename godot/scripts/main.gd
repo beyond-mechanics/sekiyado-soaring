@@ -42,6 +42,7 @@ var paused := false
 var cam_mode := 0
 var cockpits := {}
 var sound: SimAudio
+var recorder := FlightRecorder.new()
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var ctl := FlightModel.Input3.new()
@@ -246,6 +247,8 @@ func _update_guide(dt: float) -> void:
 # ---------------- フライト ----------------
 
 func reset_flight(fly: bool) -> void:
+	if recorder.recording:
+		_stop_rec("")
 	for k in models:
 		models[k]._flex_started = false   # 主翼のしなりを新しい状態からやり直す
 	_apply_weather()
@@ -303,6 +306,8 @@ func reset_flight(fly: bool) -> void:
 	hud_right.visible = fly
 	mini_map.visible = fly
 	thermal_panel.visible = fly
+	recorder.reset()
+	recorder.set_info(settings, atmo, sun.global_transform.basis.z, APP_VERSION)
 	mini_map.s = s
 	mini_map.reset_path()
 
@@ -424,9 +429,23 @@ func _unhandled_input(e: InputEvent) -> void:
 			reset_flight(true)
 		KEY_M:
 			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
+		KEY_V:
+			if (e as InputEventKey).shift_pressed:
+				var path := FlightRecorder.save(recorder.clip(), "clip30s")
+				_flash(("直近 30 秒を保存しました：" + path.get_file()) if path != "" else "保存できる録画がまだありません")
+			elif not recorder.recording:
+				recorder.start()
+				_flash("フライト録画を開始しました（V で停止・保存）")
+			else:
+				_stop_rec("")
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
+
+
+func _stop_rec(msg: String) -> void:
+	var path := FlightRecorder.save(recorder.stop(), "flight")
+	_flash((msg if msg != "" else "録画を保存しました：") + path.get_file() if path != "" else "録画が短すぎるため保存しませんでした")
 
 
 func _detach(auto: bool) -> void:
@@ -500,6 +519,11 @@ func _process(dt: float) -> void:
 		sound.update(dt, active and not paused, s.ias, s.rpm, s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
 			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
+		if active and not paused:
+			var was := recorder.recording
+			recorder.capture(dt, camera, cam_mode, plane, s, maxf(0.0, s.y - terrain.height(s.x, s.z) - s.a.gearH), tow_model, tow != null and tow.attached)
+			if was and not recorder.recording:
+				_stop_rec("録画が上限（30 分）に達したので保存しました：")
 	# 曳航機
 	tow_model.visible = tow != null and (tow.attached or tow.depart_time < 25.0)
 	if tow_model.visible:
@@ -620,7 +644,8 @@ func _update_hud() -> void:
 	mini_map.show_thermals = settings.guide
 	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
-	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）" if paused else ""]
+	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
+	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
 
 
@@ -735,7 +760,7 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　Esc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
@@ -852,5 +877,7 @@ func _screenshot_tick(dt: float) -> void:
 	if shot_time >= after:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(shot_args.shot)
+		if shot_args.has("rec-test"):
+			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
 		print("screenshot ", shot_args.shot, " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()
