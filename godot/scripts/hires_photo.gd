@@ -3,13 +3,16 @@
 #   詳細域（滑走路周辺 約 2×3 km）… ズーム 18（約 0.48 m/画素）
 #   広域（約 8 km 四方）           … ズーム 16（約 1.9 m/画素）
 # を 1 枚ずつに合成し、user://hires/ に JPEG で置く。次の起動から地面の写真がこれに置き換わる。
+# あわせて詳細域の標高を DEM5A（5 m メッシュ、ズーム 15）から約 4 m 間隔で取り直す（堤防・土手の起伏がくっきりする）。
 # 出典：国土地理院（地理院タイル）。利用規約 https://maps.gsi.go.jp/development/ichiran.html
 class_name HiresPhoto
 extends Node
 
 signal progress(done: int, total: int, text: String)
 
-const BASE := "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto"
+const BASE := "https://cyberjapandata.gsi.go.jp/xyz"
+const DEM_ZOOM := 15
+const DEM_STEP := 4.0
 const DIR := "user://hires/"
 const C_EARTH := 40075016.686
 const WORKERS := 4
@@ -45,6 +48,19 @@ static func texture(kind: String) -> Texture2D:
 		return null
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+# 取り直した詳細域の標高（無ければ空）。{"segx", "segz", "heights": PackedFloat64Array}
+static func dem() -> Dictionary:
+	var inf := info()
+	if not inf.has("dem"):
+		return {}
+	var b := FileAccess.get_file_as_bytes(DIR + String(inf.dem.file))
+	var segx := int(inf.dem.segx)
+	var segz := int(inf.dem.segz)
+	if b.size() != (segx + 1) * (segz + 1) * 4:
+		return {}
+	return {"segx": segx, "segz": segz, "heights": PackedFloat64Array(Array(b.to_float32_array()))}
 
 
 static func remove() -> void:
@@ -83,7 +99,12 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 		j.t0 = Vector2i(floori(j.p0.x / 256.0), floori(j.p0.y / 256.0))
 		j.t1 = Vector2i(ceili(j.p1.x / 256.0), ceili(j.p1.y / 256.0))
 		_total += (j.t1.x - j.t0.x) * (j.t1.y - j.t0.y)
-	var out := {"source": "国土地理院 地理院タイル（全国最新写真（シームレス））を加工", "created": Time.get_datetime_string_from_system()}
+	var dem_o := _merc(lat, lon, DEM_ZOOM)
+	var dem_m := _mpp(lat, DEM_ZOOM)
+	var dt0 := Vector2i(floori((dem_o.x + float(det.xmin) / dem_m) / 256.0), floori((dem_o.y + float(det.zmin) / dem_m) / 256.0))
+	var dt1 := Vector2i(ceili((dem_o.x + (float(det.xmin) + float(det.width)) / dem_m) / 256.0), ceili((dem_o.y + (float(det.zmin) + float(det.depth)) / dem_m) / 256.0))
+	_total += (dt1.x - dt0.x) * (dt1.y - dt0.y)
+	var out := {"source": "国土地理院 地理院タイル（全国最新写真（シームレス）・DEM5A）を加工", "created": Time.get_datetime_string_from_system()}
 	var samples := []
 	for j in jobs:
 		var n: Vector2i = j.t1 - j.t0
@@ -91,11 +112,8 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 		_queue.clear()
 		for ty in range(j.t0.y, j.t1.y):
 			for tx in range(j.t0.x, j.t1.x):
-				_queue.append([j.z, tx, ty, mosaic, Vector2i((tx - j.t0.x) * 256, (ty - j.t0.y) * 256)])
-		_active = WORKERS
-		for i in WORKERS:
-			_worker()
-		await _all_finished
+				_queue.append(["seamlessphoto", j.z, tx, ty, mosaic, Vector2i((tx - j.t0.x) * 256, (ty - j.t0.y) * 256)])
+		await _run_queue()
 		if _failed > _total / 10:
 			progress.emit(_done, _total, "取得に失敗したタイルが多いため中止しました（ネットワークを確認してください）")
 			return false
@@ -122,6 +140,55 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 		lo.append(a[int(a.size() * 0.005)])
 		hi.append(a[mini(a.size() - 1, int(a.size() * 0.995))])
 	out.levels = {"lo": lo, "hi": hi}
+	# ---- DEM5A → 詳細域の標高グリッド（同梱の detail.json と同じ範囲、約 4 m 間隔）----
+	var dem_tiles := {}
+	_queue.clear()
+	for ty in range(dt0.y, dt1.y):
+		for tx in range(dt0.x, dt1.x):
+			var holder := {}
+			dem_tiles[Vector2i(tx, ty)] = holder
+			_queue.append(["dem5a_png", DEM_ZOOM, tx, ty, holder, Vector2i.ZERO])
+	await _run_queue()
+	var segx := roundi(float(det.width) / DEM_STEP)
+	var segz := roundi(float(det.depth) / DEM_STEP)
+	var hs := PackedFloat32Array()
+	hs.resize((segx + 1) * (segz + 1))
+	var dsx := int(det.segx)
+	var dsz := int(det.segz)
+	var old := PackedFloat64Array(det.heights)
+	var missing := 0
+	for jz in segz + 1:
+		for ix in segx + 1:
+			var x := float(det.xmin) + float(det.width) * ix / segx
+			var z := float(det.zmin) + float(det.depth) * jz / segz
+			var px := dem_o + Vector2(x, z) / dem_m
+			var key := Vector2i(floori(px.x / 256.0), floori(px.y / 256.0))
+			var h := NAN
+			var tile: Dictionary = dem_tiles.get(key, {})
+			if tile.has("data"):
+				var d: PackedByteArray = tile.data
+				var k := ((floori(px.y) - key.y * 256) * 256 + (floori(px.x) - key.x * 256)) * 3
+				var val := d[k] * 65536 + d[k + 1] * 256 + d[k + 2]
+				if val != 8388608:
+					h = (val if val < 8388608 else val - 16777216) * 0.01
+			if is_nan(h):
+				# 欠測（川面など）は同梱の標高で補う
+				var u := clampf((x - float(det.xmin)) / float(det.width) * dsx, 0.0, dsx - 1e-6)
+				var v := clampf((z - float(det.zmin)) / float(det.depth) * dsz, 0.0, dsz - 1e-6)
+				var i0 := int(u)
+				var j0 := int(v)
+				var a := u - i0
+				var b := v - j0
+				var n := dsx + 1
+				h = (old[j0 * n + i0] * (1.0 - a) + old[j0 * n + i0 + 1] * a) * (1.0 - b) + (old[(j0 + 1) * n + i0] * (1.0 - a) + old[(j0 + 1) * n + i0 + 1] * a) * b
+				missing += 1
+			hs[jz * (segx + 1) + ix] = h
+	# 欠測が多すぎる（取得に失敗した）ときは標高は取り直さない
+	if missing < hs.size() / 2:
+		var fd := FileAccess.open(DIR + "dem5a.bin", FileAccess.WRITE)
+		fd.store_buffer(hs.to_byte_array())
+		fd.close()
+		out.dem = {"file": "dem5a.bin", "segx": segx, "segz": segz, "step": DEM_STEP, "missing": missing}
 	var f := FileAccess.open(DIR + "hires.json", FileAccess.WRITE)
 	f.store_string(JSON.stringify(out))
 	f.close()
@@ -134,18 +201,34 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 	return true
 
 
+func _run_queue() -> void:
+	if _queue.is_empty():
+		return
+	_active = WORKERS
+	for i in WORKERS:
+		_worker()
+	await _all_finished
+
+
 func _worker() -> void:
+	await get_tree().process_frame   # 一時保存だけで済むときも、呼び出し側が待ち始めてから終わるように
 	var req := HTTPRequest.new()
 	req.timeout = 20.0
 	add_child(req)
 	while not _queue.is_empty():
 		var t: Array = _queue.pop_back()
-		var body := await _tile(req, t[0], t[1], t[2])
+		var png: bool = t[0] == "dem5a_png"
+		var body := await _tile(req, t[0], t[1], t[2], t[3], "png" if png else "jpg")
 		if body.size() > 0:
 			var img := Image.new()
-			if img.load_jpg_from_buffer(body) == OK:
+			if (img.load_png_from_buffer(body) if png else img.load_jpg_from_buffer(body)) == OK:
 				img.convert(Image.FORMAT_RGB8)
-				(t[3] as Image).blit_rect(img, Rect2i(0, 0, 256, 256), t[4])
+				if png:
+					(t[4] as Dictionary).data = img.get_data()   # 標高は RGB の 24 bit 値（0.01 m 単位）
+				else:
+					(t[4] as Image).blit_rect(img, Rect2i(0, 0, 256, 256), t[5])
+		elif t[0] == "dem5a_png":
+			pass   # 標高タイルが無い所（範囲外）は同梱の標高で補う
 		else:
 			_failed += 1
 		_done += 1
@@ -157,12 +240,12 @@ func _worker() -> void:
 
 
 # 1 枚取得（一時保存があればそれ）。サーバーの負荷を抑えるため間を空け、失敗は数回までやり直す
-func _tile(req: HTTPRequest, z: int, x: int, y: int) -> PackedByteArray:
-	var cache := DIR + "cache/%d_%d_%d.jpg" % [z, x, y]
+func _tile(req: HTTPRequest, layer: String, z: int, x: int, y: int, ext: String) -> PackedByteArray:
+	var cache := DIR + "cache/%s_%d_%d_%d.%s" % [layer, z, x, y, ext]
 	if FileAccess.file_exists(cache):
 		return FileAccess.get_file_as_bytes(cache)
 	for attempt in 4:
-		if req.request("%s/%d/%d/%d.jpg" % [base_url, z, x, y], ["User-Agent: sekiyado-soaring-sim (aviation club, offline cache)"]) != OK:
+		if req.request("%s/%s/%d/%d/%d.%s" % [base_url, layer, z, x, y, ext], ["User-Agent: sekiyado-soaring-sim (aviation club, offline cache)"]) != OK:
 			await get_tree().create_timer(1.0).timeout
 			continue
 		var res: Array = await req.request_completed

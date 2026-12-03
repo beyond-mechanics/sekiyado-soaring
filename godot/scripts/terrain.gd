@@ -36,6 +36,7 @@ var materials: Array[ShaderMaterial] = []
 var meta_json := {}
 var detail_json := {}
 var using_hires := false
+var using_hires_dem := false
 
 
 static func _json(file: String) -> Variant:
@@ -64,6 +65,13 @@ func load_data() -> void:
 	dsegx = int(det.segx)
 	dsegz = int(det.segz)
 	dh = PackedFloat64Array(det.heights)
+	# メニューから取得した DEM5A（約 4 m 間隔）があれば、詳細域の標高をそれに置き換える（飛行の計算も同じ地面を使う）
+	var hd := HiresPhoto.dem()
+	if hd.size() > 0:
+		dsegx = hd.segx
+		dsegz = hd.segz
+		dh = hd.heights
+		using_hires_dem = true
 	pixel_meters = det.get("pixelMeters", 1.0)
 	# 遠景：先頭 16 バイト（N:uint32, half:float32, 予備）＋ int16 の (N+1)² 点
 	var fb := FileAccess.get_file_as_bytes(DATA + "far_dem.bin")
