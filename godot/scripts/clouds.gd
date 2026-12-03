@@ -16,6 +16,8 @@ var material: ShaderMaterial
 var shadow_tex: ImageTexture
 var sun_dir := Vector3.UP
 var _timer := 0.0
+var billboards: MultiMeshInstance3D
+var show_billboards := true   # 立体雲（volume_clouds.gd）を使う間は板の雲を隠す
 var _seed := 5
 
 
@@ -69,6 +71,8 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 	mmi.material_override = material
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.custom_aabb = AABB(Vector3(-60000, -1000, -60000), Vector3(120000, 8000, 120000))
+	mmi.visible = show_billboards
+	billboards = mmi
 	add_child(mmi)
 	shadow_tex = ImageTexture.create_from_image(Image.create(SHADOW_N, SHADOW_N, false, Image.FORMAT_L8))
 	set_sun(sun)

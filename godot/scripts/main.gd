@@ -18,6 +18,7 @@ const SETTINGS_FILE := "user://settings.json"
 var terrain: Terrain
 var scenery: Scenery
 var clouds: Clouds
+var volume_clouds: VolumeClouds
 var atmo: Atmo
 var s: FlightModel.State
 var tow: Tow.State = null
@@ -90,6 +91,9 @@ func _ready() -> void:
 	clouds = Clouds.new()
 	clouds.name = "Clouds"
 	add_child(clouds)
+	volume_clouds = VolumeClouds.new()
+	volume_clouds.name = "VolumeClouds"
+	add_child(volume_clouds)
 
 	_build_environment()
 	_build_props()
@@ -233,7 +237,14 @@ func _apply_weather() -> void:
 	atmo = Atmo.new(cfg)
 	scenery.set_wind(atmo.wind_from + PI, atmo.wind_speed)
 	_set_sun(settings.hour)
+	# 画質「最高」（Forward+）は立体雲で描き、板の雲は隠す（雲の影マップはそのまま使う）
+	var vol: bool = int(settings.quality) >= 3 and RenderingServer.get_current_rendering_method() == "forward_plus" and not shot_args.has("novol")
+	clouds.show_billboards = not vol
 	clouds.build(atmo, height, settings.quality, sun.global_transform.basis.z)
+	volume_clouds.visible = vol
+	if vol:
+		volume_clouds.build(clouds, atmo, height)
+		volume_clouds.set_light(sun, world_env.environment)
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
 	thermal_guide.build(atmo, height)
 	mini_map.atmo = atmo
