@@ -759,8 +759,8 @@ func _build_ui() -> void:
 	var hlab := Label.new()
 	hlab.add_theme_font_size_override("font_size", 14)
 	hlab.modulate = Color(1, 1, 1, 0.8)
-	hbtn.text = "高解像度の航空写真と標高を取り直す" if HiresPhoto.available() else "高解像度の航空写真と標高を取得（国土地理院、約 20 MB）"
-	hlab.text = ("使用中" if terrain.using_hires else "取得済み（次の起動から使います）") if HiresPhoto.available() else "写真は滑走路周辺 約 0.5 m/画素・8 km 四方 約 2 m/画素、標高は約 4 m 間隔になります"
+	hbtn.text = "高解像度の航空写真と標高を取り直す" if HiresPhoto.available() else "高解像度の航空写真と標高を取得（国土地理院、約 25 MB）"
+	hlab.text = ("使用中" if terrain.using_hires else "取得済み（次の起動から使います）") if HiresPhoto.available() else "写真は滑走路周辺 約 0.5 m/画素・8 km 四方 約 2 m/画素・遠景 50 km 四方 約 16 m/画素、標高は約 4 m 間隔になります"
 	hbtn.pressed.connect(func() -> void:
 		hbtn.disabled = true
 		var ok := await _fetch_hires(func(t: String) -> void: hlab.text = t)

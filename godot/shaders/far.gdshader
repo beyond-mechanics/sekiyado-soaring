@@ -39,6 +39,14 @@ vec3 class_color(float v) {
 	return c40;
 }
 
+// 約 50 km 四方の航空写真（メニューから取得したとき）。霞の補正と色の調整は ground.gdshader と同じ
+uniform sampler2D mid_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec3 mid_rect = vec3(-25000.0, -25000.0, 0.00002);
+uniform float mid_on = 0.0;
+uniform vec3 photo_lo = vec3(0.0);
+uniform vec3 photo_hi = vec3(1.0);
+uniform vec3 photo_grade = vec3(1.08, 1.0, 1.0);
+
 // 近景の航空写真（photo_grade・霞の補正後）と明るさをそろえる倍率
 uniform float grade = 1.6;
 
@@ -81,6 +89,17 @@ void fragment() {
 	// 畑や家並みの細かなまだら（遠くほど目立たない）
 	col *= 0.88 + 0.24 * vnoise(p / 90.0) * (1.0 - smoothstep(4000.0, 20000.0, length(CAMERA_POSITION_WORLD - world_pos)));
 	col *= grade;
+	if (mid_on > 0.5) {
+		vec2 uv = (p - mid_rect.xy) * mid_rect.z;
+		vec2 e = min(uv, 1.0 - uv);
+		float f = smoothstep(0.0, 0.06, min(e.x, e.y));   // 外周 3 km で土地被覆の色へつなぐ
+		if (f > 0.0) {
+			vec3 c = clamp((texture(mid_photo, uv).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
+			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
+			col = mix(col, c, f);
+		}
+	}
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = col * (1.0 - 0.38 * cs);
 	ROUGHNESS = 1.0;

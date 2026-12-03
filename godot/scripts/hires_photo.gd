@@ -2,6 +2,7 @@
 # scripts/fetch-gsi.mjs（Electron 版）と同じ範囲・同じ座標の換算で、
 #   詳細域（滑走路周辺 約 2×3 km）… ズーム 18（約 0.48 m/画素）
 #   広域（約 8 km 四方）           … ズーム 16（約 1.9 m/画素）
+#   遠景（約 50 km 四方）          … ズーム 13（約 16 m/画素）
 # を 1 枚ずつに合成し、user://hires/ に JPEG で置く。次の起動から地面の写真がこれに置き換わる。
 # あわせて詳細域の標高を DEM5A（5 m メッシュ、ズーム 15）から約 4 m 間隔で取り直す（堤防・土手の起伏がくっきりする）。
 # 出典：国土地理院（地理院タイル）。利用規約 https://maps.gsi.go.jp/development/ichiran.html
@@ -12,6 +13,8 @@ signal progress(done: int, total: int, text: String)
 
 const BASE := "https://cyberjapandata.gsi.go.jp/xyz"
 const DEM_ZOOM := 15
+const MID_ZOOM := 13
+const MID_HALF := 25000.0
 const DEM_STEP := 4.0
 const DIR := "user://hires/"
 const C_EARTH := 40075016.686
@@ -89,6 +92,8 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 	var jobs := [
 		{"kind": "detail", "z": zoom, "x": float(det.xmin), "zz": float(det.zmin), "w": float(det.width), "d": float(det.depth)},
 		{"kind": "wide", "z": wide_zoom, "x": float(meta.xmin), "zz": float(meta.zmin), "w": float(meta.size), "d": float(meta.size)},
+		# 遠景：約 50 km 四方（土地被覆の mid 格子と同じ範囲）をズーム 13（約 16 m/画素）で
+		{"kind": "mid", "z": MID_ZOOM, "x": -MID_HALF, "zz": -MID_HALF, "w": 2.0 * MID_HALF, "d": 2.0 * MID_HALF, "max": 4096},
 	]
 	# 必要なタイルを数える
 	for j in jobs:
@@ -121,12 +126,15 @@ func fetch(meta: Dictionary, det: Dictionary, zoom := 18, wide_zoom := 16) -> bo
 		var r0: Vector2 = j.p0 - Vector2(j.t0) * 256.0
 		var r1: Vector2 = j.p1 - Vector2(j.t0) * 256.0
 		var region := mosaic.get_region(Rect2i(Vector2i(floori(r0.x), floori(r0.y)), Vector2i(ceili(r1.x - r0.x), ceili(r1.y - r0.y))))
-		var wpx := mini(8192, roundi(r1.x - r0.x))
-		var hpx := mini(8192, roundi(r1.y - r0.y))
+		var wpx := mini(int(j.get("max", 8192)), roundi(r1.x - r0.x))
+		var hpx := mini(int(j.get("max", 8192)), roundi(r1.y - r0.y))
 		region.resize(wpx, hpx, Image.INTERPOLATE_BILINEAR)
 		var file := "%s_z%d.jpg" % [j.kind, j.z]
 		region.save_jpg(DIR + file, 0.9)
 		out[j.kind] = {"file": file, "zoom": j.z, "width": wpx, "height": hpx}
+		if j.kind == "mid":
+			out[j.kind].rect = [j.x, j.zz, j.w]
+			continue   # 霞の補正の目安は滑走路周辺と 8 km 四方の写真で決める
 		for k in 4000:
 			samples.append(region.get_pixel(randi() % wpx, randi() % hpx))
 	# 霞の除去（チャンネルごとのレベル補正。fetch-gsi.mjs と同じ 0.5〜99.5 %）。地面のシェーダーで掛ける

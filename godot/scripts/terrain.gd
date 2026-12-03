@@ -193,6 +193,19 @@ func build(quality: int) -> void:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/far.gdshader")
 		materials.append(m)
+		# アプリの中で取得した約 50 km 四方の写真（hires_photo.gd）があれば、その範囲は写真で描く
+		var mid: Texture2D = HiresPhoto.texture("mid") if hires.has("mid") else null
+		if mid:
+			var r: Array = hires.mid.rect
+			m.set_shader_parameter("mid_photo", mid)
+			m.set_shader_parameter("mid_rect", Vector3(r[0], r[1], 1.0 / float(r[2])))
+			m.set_shader_parameter("mid_on", 1.0)
+			var lv: Dictionary = hires.get("levels", {})
+			if lv.has("lo"):
+				var l := Color(lv.lo[0], lv.lo[1], lv.lo[2]).srgb_to_linear()
+				m.set_shader_parameter("photo_lo", Vector3(l.r, l.g, l.b))
+				var h := Color(lv.hi[0], lv.hi[1], lv.hi[2]).srgb_to_linear()
+				m.set_shader_parameter("photo_hi", Vector3(h.r, h.g, h.b))
 		if landcover.has("grids"):
 			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
 			m.set_shader_parameter("lc_far", load(DATA + "landcover_far.png"))
