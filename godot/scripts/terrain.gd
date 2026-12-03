@@ -195,8 +195,15 @@ func build(quality: int) -> void:
 		materials.append(m)
 		# アプリの中で取得した約 50 km 四方の写真（hires_photo.gd）があれば、その範囲は写真で描く
 		var mid: Texture2D = HiresPhoto.texture("mid") if hires.has("mid") else null
+		var mid_info: Dictionary = hires.get("mid", {})
+		if mid == null and ResourceLoader.exists(DATA + "terrain_mid.jpg"):
+			# 同梱の遠景写真（GitHub Actions の fetch-gsi-mid.yml で取得、霞の補正は焼き込み済み）
+			mid = load(DATA + "terrain_mid.jpg")
+			var mj = _json("terrain_mid.json")
+			mid_info = mj if mj is Dictionary else {"rect": [-25000.0, -25000.0, 50000.0]}
+			hires = {}   # 下の霞の補正（levels）は掛けない
 		if mid:
-			var r: Array = hires.mid.rect
+			var r: Array = mid_info.rect
 			m.set_shader_parameter("mid_photo", mid)
 			m.set_shader_parameter("mid_rect", Vector3(r[0], r[1], 1.0 / float(r[2])))
 			m.set_shader_parameter("mid_on", 1.0)

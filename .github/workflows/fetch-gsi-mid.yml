@@ -1,0 +1,32 @@
+# 遠景用の航空写真（約 50 km 四方、国土地理院の地理院タイル ズーム 13）を取得して godot/data に置き、そのブランチにコミットします。
+# クラウドの作業環境からは国土地理院に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+name: Fetch GSI far photo
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['godot/tools/fetch_gsi_mid.py', '.github/workflows/fetch-gsi-mid.yml']
+concurrency:
+  group: fetch-gsi-mid-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow
+      - run: python godot/tools/fetch_gsi_mid.py
+      - name: Commit terrain_mid.jpg
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add godot/data/terrain_mid.jpg godot/data/terrain_mid.json
+          git diff --cached --quiet && exit 0
+          git commit -m "遠景の航空写真を更新（出典：国土地理院 地理院タイル）"
+          git push
