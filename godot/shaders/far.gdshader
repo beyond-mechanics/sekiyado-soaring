@@ -39,14 +39,48 @@ vec3 class_color(float v) {
 	return c40;
 }
 
+// 近景の航空写真（photo_grade・霞の補正後）と明るさをそろえる倍率
+uniform float grade = 1.6;
+
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+// 分類の格子がそのまま四角く見えないよう、隣り合う 4 マスの色をなめらかに混ぜ、境目を雑音でゆがめる
+vec3 lc_color(sampler2D t, vec2 uv, vec2 p, float cell) {
+	vec2 sz = vec2(textureSize(t, 0));
+	vec2 warp = vec2(vnoise(p / (cell * 1.7)), vnoise(p / (cell * 1.7) + 17.3)) - 0.5;
+	vec2 f = uv * sz - 0.5 + warp * 1.4;
+	vec2 i = floor(f);
+	vec2 w = smoothstep(0.15, 0.85, fract(f));
+	ivec2 mx = ivec2(sz) - 1;
+	vec3 a = class_color(texelFetch(t, clamp(ivec2(i), ivec2(0), mx), 0).r);
+	vec3 b = class_color(texelFetch(t, clamp(ivec2(i) + ivec2(1, 0), ivec2(0), mx), 0).r);
+	vec3 c = class_color(texelFetch(t, clamp(ivec2(i) + ivec2(0, 1), ivec2(0), mx), 0).r);
+	vec3 d = class_color(texelFetch(t, clamp(ivec2(i) + ivec2(1, 1), ivec2(0), mx), 0).r);
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
 void fragment() {
 	vec2 p = world_pos.xz;
 	vec3 col;
 	if (abs(p.x) < lc_half.x && abs(p.y) < lc_half.x) {
-		col = class_color(texture(lc_mid, (p + lc_half.x) / (2.0 * lc_half.x)).r);
+		vec2 sz = vec2(textureSize(lc_mid, 0));
+		col = lc_color(lc_mid, (p + lc_half.x) / (2.0 * lc_half.x), p, 2.0 * lc_half.x / sz.x);
 	} else {
-		col = class_color(texture(lc_far, (p + lc_half.y) / (2.0 * lc_half.y)).r);
+		vec2 sz = vec2(textureSize(lc_far, 0));
+		col = lc_color(lc_far, (p + lc_half.y) / (2.0 * lc_half.y), p, 2.0 * lc_half.y / sz.x);
 	}
+	// 畑や家並みの細かなまだら（遠くほど目立たない）
+	col *= 0.88 + 0.24 * vnoise(p / 90.0) * (1.0 - smoothstep(4000.0, 20000.0, length(CAMERA_POSITION_WORLD - world_pos)));
+	col *= grade;
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = col * (1.0 - 0.38 * cs);
 	ROUGHNESS = 1.0;

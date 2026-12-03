@@ -838,6 +838,7 @@ func _apply_quality() -> void:
 	env.tonemap_exposure = 0.88 if fp else 0.8
 	for m in terrain.materials:
 		m.set_shader_parameter("photo_grade", Vector3(1.08, 1.0, 1.0) if fp else Vector3(1.1, 0.72, 0.95))
+		m.set_shader_parameter("grade", 1.6 if fp else 1.2)   # 遠景（土地被覆の色）を近くの写真の明るさにそろえる
 	env.ssao_enabled = fp
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.6
