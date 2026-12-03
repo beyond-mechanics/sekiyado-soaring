@@ -32,6 +32,11 @@ var landcover := {}
 var lc_mid: Image = null
 
 var field_elevation := 0.0
+var materials: Array[ShaderMaterial] = []
+var meta_json := {}
+var detail_json := {}
+var using_hires := false
+var using_hires_dem := false
 
 
 static func _json(file: String) -> Variant:
@@ -46,6 +51,8 @@ func load_data() -> void:
 	var meta: Dictionary = _json("terrain.json")
 	var dem: Dictionary = _json("elevation.json")
 	var det: Dictionary = _json("detail.json")
+	meta_json = meta
+	detail_json = det
 	wxmin = meta.xmin
 	wzmin = meta.zmin
 	wsize = meta.size
@@ -58,6 +65,13 @@ func load_data() -> void:
 	dsegx = int(det.segx)
 	dsegz = int(det.segz)
 	dh = PackedFloat64Array(det.heights)
+	# メニューから取得した DEM5A（約 4 m 間隔）があれば、詳細域の標高をそれに置き換える（飛行の計算も同じ地面を使う）
+	var hd := HiresPhoto.dem()
+	if hd.size() > 0:
+		dsegx = hd.segx
+		dsegz = hd.segz
+		dh = hd.heights
+		using_hires_dem = true
 	pixel_meters = det.get("pixelMeters", 1.0)
 	# 遠景：先頭 16 バイト（N:uint32, half:float32, 予備）＋ int16 の (N+1)² 点
 	var fb := FileAccess.get_file_as_bytes(DATA + "far_dem.bin")
@@ -128,14 +142,45 @@ func landcover_class(x: float, z: float) -> int:
 	return int(round(lc_mid.get_pixel(i, j).r * 255.0))
 
 
+# 雲の影マップを地面のシェーダーへ渡す
+func set_cloud_shadow(tex: Texture2D, rect: Vector3) -> void:
+	for m in materials:
+		m.set_shader_parameter("cloud_shadow", tex)
+		m.set_shader_parameter("cloud_rect", rect)
+		m.set_shader_parameter("cloud_shadow_on", 1.0)
+
+
 # ---------------- メッシュ ----------------
 
 func build(quality: int) -> void:
+	var pbr := _load_ground_detail() if quality >= 1 else {}
+	var hires := HiresPhoto.info()
 	var photo_mat := func(tex_file: String) -> ShaderMaterial:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/ground.gdshader")
-		m.set_shader_parameter("photo", load(DATA + tex_file))
+		var tex: Texture2D = load(DATA + tex_file)
+		# アプリの中で取得した高解像度の写真（hires_photo.gd）があれば置き換える。軽量では詳細域だけは同梱のまま（メモリ節約）
+		if hires.size() > 0:
+			var kind := "detail" if tex_file == "terrain_detail.jpg" else "wide"
+			var ht: Texture2D = HiresPhoto.texture(kind) if (kind == "wide" or quality >= 1) else null
+			if ht:
+				tex = ht
+				using_hires = true
+				var lv: Dictionary = hires.get("levels", {})
+				if lv.has("lo"):
+					var l := Color(lv.lo[0], lv.lo[1], lv.lo[2]).srgb_to_linear()
+					m.set_shader_parameter("photo_lo", Vector3(l.r, l.g, l.b))
+					var h := Color(lv.hi[0], lv.hi[1], lv.hi[2]).srgb_to_linear()
+					m.set_shader_parameter("photo_hi", Vector3(h.r, h.g, h.b))
+		m.set_shader_parameter("photo", tex)
+		m.set_shader_parameter("photo_texel", Vector2(1.0 / tex.get_width(), 1.0 / tex.get_height()))
+		m.set_shader_parameter("relief", 1.0 if quality >= 1 else 0.0)
 		m.set_shader_parameter("grain", _grain_texture())
+		if pbr.size() > 0:
+			for k in pbr:
+				m.set_shader_parameter(k, pbr[k])
+			m.set_shader_parameter("pbr_on", 1.0)
+		materials.append(m)
 		return m
 	# 詳細域（航空写真 約 1 m/画素）
 	add_child(_grid_mesh("詳細地形", dxmin, dzmin, dwidth, ddepth, dsegx, dsegz, photo_mat.call("terrain_detail.jpg"), Rect2()))
@@ -147,6 +192,20 @@ func build(quality: int) -> void:
 		var segs := far_n / step
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/far.gdshader")
+		materials.append(m)
+		# アプリの中で取得した約 50 km 四方の写真（hires_photo.gd）があれば、その範囲は写真で描く
+		var mid: Texture2D = HiresPhoto.texture("mid") if hires.has("mid") else null
+		if mid:
+			var r: Array = hires.mid.rect
+			m.set_shader_parameter("mid_photo", mid)
+			m.set_shader_parameter("mid_rect", Vector3(r[0], r[1], 1.0 / float(r[2])))
+			m.set_shader_parameter("mid_on", 1.0)
+			var lv: Dictionary = hires.get("levels", {})
+			if lv.has("lo"):
+				var l := Color(lv.lo[0], lv.lo[1], lv.lo[2]).srgb_to_linear()
+				m.set_shader_parameter("photo_lo", Vector3(l.r, l.g, l.b))
+				var h := Color(lv.hi[0], lv.hi[1], lv.hi[2]).srgb_to_linear()
+				m.set_shader_parameter("photo_hi", Vector3(h.r, h.g, h.b))
 		if landcover.has("grids"):
 			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
 			m.set_shader_parameter("lc_far", load(DATA + "landcover_far.png"))
@@ -225,6 +284,27 @@ func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: fl
 
 # 近くで見たときの草地のざらつき（手続き生成のノイズ）
 var _grain: NoiseTexture2D = null
+# 地面の近くの質感：写真ベースの素材（芝・土・舗装。Poly Haven、CC0）を、OSM から作った素材マスクと航空写真の緑で塗り分ける。
+# 色は航空写真のまま、素材は「明るさのゆらぎ」と凹凸だけを足す（src/world/ground.js と同じ考え方）
+func _load_ground_detail() -> Dictionary:
+	var u := {}
+	for k in ["grass", "soil", "asphalt"]:
+		var a: Texture2D = load(DATA + "pbr/%s_albedo.jpg" % k)
+		var n: Texture2D = load(DATA + "pbr/%s_normal.jpg" % k)
+		if a == null or n == null:
+			return {}
+		u["pbr_%s" % k] = a
+		u["pbr_%s_n" % k] = n
+	var info: Variant = _json("scenery/instances.json")
+	var mask: Texture2D = load(DATA + "scenery/ground_mask.png") if ResourceLoader.exists(DATA + "scenery/ground_mask.png") else null
+	if mask and info is Dictionary and info.has("mask_rect"):
+		var r: Array = info.mask_rect
+		u["pbr_mask"] = mask
+		u["pbr_mask_rect"] = Vector4(r[0], r[1], 1.0 / r[2], 1.0 / r[3])
+		u["pbr_mask_on"] = 1.0
+	return u
+
+
 func _grain_texture() -> NoiseTexture2D:
 	if _grain == null:
 		var nz := FastNoiseLite.new()

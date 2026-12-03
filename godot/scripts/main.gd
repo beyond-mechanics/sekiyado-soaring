@@ -16,6 +16,9 @@ var settings := {
 const SETTINGS_FILE := "user://settings.json"
 
 var terrain: Terrain
+var scenery: Scenery
+var clouds: Clouds
+var volume_clouds: VolumeClouds
 var atmo: Atmo
 var s: FlightModel.State
 var tow: Tow.State = null
@@ -31,12 +34,16 @@ var line_mesh: ImmediateMesh
 var camera: Camera3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
-var thermal_guide: Node3D
-var guide_rings := []
+var thermal_guide: ThermalGuide
+var mini_map: MiniMap
+var thermal_panel: Label
 
 var active := false
 var paused := false
 var cam_mode := 0
+var cockpits := {}
+var sound: SimAudio
+var recorder := FlightRecorder.new()
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var ctl := FlightModel.Input3.new()
@@ -64,6 +71,8 @@ func _ready() -> void:
 			var kv := a.substr(2).split("=", true, 1)
 			shot_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	_load_settings()
+	if _relaunch_if_needed():
+		return
 	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode"]:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
@@ -75,12 +84,26 @@ func _ready() -> void:
 	terrain.build(settings.quality)
 	add_child(terrain)
 	height = terrain.height
+	scenery = Scenery.new()
+	scenery.name = "Scenery"
+	scenery.build(settings.quality)
+	add_child(scenery)
+	clouds = Clouds.new()
+	clouds.name = "Clouds"
+	add_child(clouds)
+	volume_clouds = VolumeClouds.new()
+	volume_clouds.name = "VolumeClouds"
+	add_child(volume_clouds)
 
 	_build_environment()
 	_build_props()
 	for k in ["glider", "dimona"]:
 		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", settings.quality)
 		add_child(models[k])
+		cockpits[k] = Cockpit.create(models[k], k)
+	sound = SimAudio.new()
+	sound.name = "Sound"
+	add_child(sound)
 	tow_model = AircraftVisual.create("super_dimona", 0)
 	tow_model.name = "TowPlane"
 	add_child(tow_model)
@@ -92,6 +115,12 @@ func _ready() -> void:
 	camera.make_current()
 
 	_build_ui()
+	if shot_args.has("hires-test"):
+		# 試験用：高解像度写真の取得だけ行って終わる（--hires-base=テスト用サーバー）
+		var ok := await _fetch_hires(func(t: String) -> void: print(t))
+		print("hires ok=", ok, " ", HiresPhoto.info())
+		get_tree().quit()
+		return
 	_apply_quality()
 	reset_flight(shot_args.has("shot") and not shot_args.has("menu"))
 
@@ -110,9 +139,12 @@ func _build_environment() -> void:
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	# 環境光は空の青を拾いすぎると航空写真が青白くなるので、少し暖かい灰色を混ぜる
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_color = Color(0.78, 0.76, 0.72)
+	env.ambient_light_sky_contribution = 0.45
+	env.ambient_light_energy = 0.7
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -190,7 +222,7 @@ func _build_props() -> void:
 	lm.material_override = lmat
 	lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(lm)
-	thermal_guide = Node3D.new()
+	thermal_guide = ThermalGuide.new()
 	thermal_guide.name = "ThermalGuide"
 	add_child(thermal_guide)
 
@@ -203,50 +235,33 @@ func _apply_weather() -> void:
 		cfg.hour = settings.hour
 		cfg.thermals = thermals
 	atmo = Atmo.new(cfg)
+	scenery.set_wind(atmo.wind_from + PI, atmo.wind_speed)
 	_set_sun(settings.hour)
-	# 上昇気流のガイド（輪）
-	for c in thermal_guide.get_children():
-		c.queue_free()
-	guide_rings.clear()
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.95, 0.86, 0.54, 0.3)
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var top := atmo.cloud_base * 0.85
-	for t in atmo.thermals:
-		for i in 5:
-			var ring := MeshInstance3D.new()
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.985
-			tm.outer_radius = 1.0
-			tm.rings = 48
-			tm.ring_segments = 3
-			tm.material = mat
-			ring.mesh = tm
-			ring.scale = Vector3(t.r * 0.6, 4.0, t.r * 0.6)
-			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			thermal_guide.add_child(ring)
-			guide_rings.append({"node": ring, "t": t, "alt": 120.0 + i * (top - 120.0) / 4.0})
+	# 画質「最高」（Forward+）は立体雲で描き、板の雲は隠す（雲の影マップはそのまま使う）
+	var vol: bool = int(settings.quality) >= 3 and RenderingServer.get_current_rendering_method() == "forward_plus" and not shot_args.has("novol")
+	clouds.show_billboards = not vol
+	clouds.build(atmo, height, settings.quality, sun.global_transform.basis.z)
+	volume_clouds.visible = vol
+	if vol:
+		volume_clouds.build(clouds, atmo, height)
+		volume_clouds.set_light(sun, world_env.environment)
+	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
+	thermal_guide.build(atmo, height)
+	mini_map.atmo = atmo
 
 
-func _update_guide() -> void:
+func _update_guide(dt: float) -> void:
 	thermal_guide.visible = settings.guide and active and (tow == null or not tow.attached) and (winch == null or not winch.attached)
-	if not thermal_guide.visible:
-		return
-	var ph := Atmo.Phase.new()
-	for r in guide_rings:
-		atmo.phase(r.t, s.time, ph)
-		var c := atmo.thermal_center(r.t, r.alt)
-		var on: bool = ph.env > 0.05 and r.alt < ph.top
-		r.node.visible = on
-		if on:
-			r.node.position = Vector3(c.x + ph.ox, terrain.height(c.x, c.y) + r.alt, c.y + ph.oz)
+	thermal_guide.update(s.time, 0.0 if paused else dt)
 
 
 # ---------------- フライト ----------------
 
 func reset_flight(fly: bool) -> void:
+	if recorder.recording:
+		_stop_rec("")
+	for k in models:
+		models[k]._flex_started = false   # 主翼のしなりを新しい状態からやり直す
 	_apply_weather()
 	var type: String = settings.aircraft
 	var mode: String = settings.mode
@@ -300,6 +315,12 @@ func reset_flight(fly: bool) -> void:
 	menu.visible = not fly
 	hud.visible = fly
 	hud_right.visible = fly
+	mini_map.visible = fly
+	thermal_panel.visible = fly
+	recorder.reset()
+	recorder.set_info(settings, atmo, sun.global_transform.basis.z, APP_VERSION)
+	mini_map.s = s
+	mini_map.reset_path()
 
 
 func _physics_process(dt: float) -> void:
@@ -320,6 +341,7 @@ func _physics_process(dt: float) -> void:
 		elif cable_break_at > 0.0 and not s.on_ground and s.y - winch.y > cable_break_at:
 			Winch.release(winch, s, "break")
 			winch_force = Vector3.ZERO
+			sound.clunk(1.0)
 			_flash("索切れ！ 機首を下げて速度を確保")
 		var pitch := (Winch.assist_pitch(winch, s) if settings.assist and absf(ctl.pitch) < 0.05 else ctl.pitch) + Winch.pitch_bias(winch, s)
 		FlightModel.step(s, FlightModel.Input3.new(ctl.roll, pitch, ctl.yaw), dt, atmo, height, settings.assist, winch_force)
@@ -399,6 +421,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_H:
 			hud.visible = not hud.visible
 			hud_right.visible = hud.visible
+			mini_map.visible = hud.visible
+			thermal_panel.visible = hud.visible
 		KEY_B:
 			if (tow == null or not tow.attached) and (winch == null or not winch.attached):
 				s.brake = 0.0 if s.brake > 0.0 else 1.0
@@ -414,15 +438,32 @@ func _unhandled_input(e: InputEvent) -> void:
 			_flash("トリム %d km/h" % roundi(s.trim * 3.6))
 		KEY_BACKSPACE:
 			reset_flight(true)
+		KEY_M:
+			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
+		KEY_V:
+			if (e as InputEventKey).shift_pressed:
+				var path := FlightRecorder.save(recorder.clip(), "clip30s")
+				_flash(("直近 30 秒を保存しました：" + path.get_file()) if path != "" else "保存できる録画がまだありません")
+			elif not recorder.recording:
+				recorder.start()
+				_flash("フライト録画を開始しました（V で停止・保存）")
+			else:
+				_stop_rec("")
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
+
+
+func _stop_rec(msg: String) -> void:
+	var path := FlightRecorder.save(recorder.stop(), "flight")
+	_flash((msg if msg != "" else "録画を保存しました：") + path.get_file() if path != "" else "録画が短すぎるため保存しませんでした")
 
 
 func _detach(auto: bool) -> void:
 	if winch != null and winch.attached and active:
 		Winch.release(winch, s, "pilot")
 		winch_force = Vector3.ZERO
+		sound.clunk()
 		_flash("索を離脱しました")
 		return
 	if tow == null or not tow.attached or not active:
@@ -433,6 +474,7 @@ func _detach(auto: bool) -> void:
 		return
 	s.trim = s.a.trim
 	s.alpha = 0.05
+	sound.clunk()
 	_flash("曳航索を切り離しました")
 
 
@@ -478,7 +520,21 @@ func _process(dt: float) -> void:
 		camera.look_at_from_position(p + Vector3(cos(t) * 16.0, 3.2, sin(t) * 16.0), p + Vector3(0, 0.8, 0), Vector3.UP)
 	else:
 		plane.apply(s, 0.0 if paused else dt)
+		for k in cockpits:
+			cockpits[k].visible = cam_mode == 1 and k == s.type
+			models[k].set_cockpit_view(cam_mode == 1)
+		# 高度計は滑空場の気圧に合わせた QFE
+		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
+		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
+		var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
+		sound.update(dt, active and not paused, s.ias, s.rpm, s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
+			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
+		if active and not paused:
+			var was := recorder.recording
+			recorder.capture(dt, camera, cam_mode, plane, s, maxf(0.0, s.y - terrain.height(s.x, s.z) - s.a.gearH), tow_model, tow != null and tow.attached)
+			if was and not recorder.recording:
+				_stop_rec("録画が上限（30 分）に達したので保存しました：")
 	# 曳航機
 	tow_model.visible = tow != null and (tow.attached or tow.depart_time < 25.0)
 	if tow_model.visible:
@@ -487,7 +543,8 @@ func _process(dt: float) -> void:
 		for p in tow_model.props:
 			p.rotate_object_local(Vector3.BACK, dt * 50.0)
 	_draw_lines(plane)
-	_update_guide()
+	clouds.update(s.time, dt)
+	_update_guide(dt)
 	_update_hud()
 	if shot_args.has("shot"):
 		_screenshot_tick(dt)
@@ -502,7 +559,7 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 		1:
 			# コックピット
 			camera.fov = 72.0 / look.z
-			camera.position = plane.to_global(plane.eye)
+			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
 			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x, 0.0), EULER_ORDER_YXZ)
 		2:
 			# 外部：マウスで機体の周りを回る
@@ -582,8 +639,24 @@ func _update_hud() -> void:
 	elif tow != null and tow.attached:
 		lines.append("航空機曳航  R で切り離し（対地 30 m 以上）")
 	hud.text = "\n".join(lines)
+	# 上昇気流の表示（src/main.js と同じ言い回し）。曳航中は出さない
+	var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
+	thermal_panel.visible = not hooked
+	if thermal_panel.visible:
+		var inside := s.lift > 0.6
+		var rising := inside and s.te > 0.2
+		var label := "上昇気流：なし" if settings.thermals <= 0.0 else \
+			"上昇気流内 · エンジン併用" if s.type == "dimona" and s.engine_on and inside else \
+			"上昇気流を探そう" if not inside else \
+			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
+		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
+		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "■".repeat(nbar) + "□".repeat(12 - nbar)]
+		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
+	mini_map.show_thermals = settings.guide
+	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
-	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）" if paused else ""]
+	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
+	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
 
 
@@ -613,6 +686,16 @@ func _build_ui() -> void:
 	hud_right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud_right.size = Vector2(236, 120)
 	root.add_child(hud_right)
+	thermal_panel = hud.duplicate()
+	thermal_panel.add_theme_font_size_override("font_size", 16)
+	thermal_panel.position = Vector2(24, 250)
+	root.add_child(thermal_panel)
+	mini_map = MiniMap.new()
+	mini_map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mini_map.position = Vector2(-304, 140)
+	mini_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_map.setup(load(Terrain.DATA + "terrain_wide.jpg"), terrain.meta_json)
+	root.add_child(mini_map)
 	flash_label = hud.duplicate()
 	flash_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	flash_label.position = Vector2(-300, 80)
@@ -660,24 +743,54 @@ func _build_ui() -> void:
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
-	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高"})
+	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
 	start.pressed.connect(func() -> void:
 		_save_settings()
+		if _relaunch_if_needed():
+			return
 		_apply_quality()
 		reset_flight(true))
 	box.add_child(start)
+	# 高解像度の航空写真（国土地理院のタイルをこのアプリが取得して保存。初回だけ、1〜3 分）
+	var hb := HBoxContainer.new()
+	var hbtn := Button.new()
+	var hlab := Label.new()
+	hlab.add_theme_font_size_override("font_size", 14)
+	hlab.modulate = Color(1, 1, 1, 0.8)
+	hbtn.text = "高解像度の航空写真と標高を取り直す" if HiresPhoto.available() else "高解像度の航空写真と標高を取得（国土地理院、約 25 MB）"
+	hlab.text = ("使用中" if terrain.using_hires else "取得済み（次の起動から使います）") if HiresPhoto.available() else "写真は滑走路周辺 約 0.5 m/画素・8 km 四方 約 2 m/画素・遠景 50 km 四方 約 16 m/画素、標高は約 4 m 間隔になります"
+	hbtn.pressed.connect(func() -> void:
+		hbtn.disabled = true
+		var ok := await _fetch_hires(func(t: String) -> void: hlab.text = t)
+		hbtn.disabled = false
+		if ok:
+			hbtn.text = "高解像度の航空写真と標高を取り直す")
+	hb.add_child(hbtn)
+	hb.add_child(hlab)
+	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　Esc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
 	var credit := Label.new()
-	credit.text = "地図：国土地理院（航空写真・DEM5A）、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
+	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)
+
+
+func _fetch_hires(on_text: Callable) -> bool:
+	var hp := HiresPhoto.new()
+	if shot_args.has("hires-base"):
+		hp.base_url = shot_args["hires-base"]
+	add_child(hp)
+	hp.progress.connect(func(_d: int, _t: int, text: String) -> void: on_text.call(text))
+	var ok: bool = await hp.fetch(terrain.meta_json, terrain.detail_json)
+	hp.queue_free()
+	return ok
 
 
 func _option(grid: GridContainer, key: String, label: String, items: Dictionary) -> void:
@@ -698,8 +811,48 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 	menu_controls[key] = ob
 
 
+# 画質「最高」は描画方式 Forward+（Vulkan）で動かす。描画方式は起動時にしか選べないので、
+# 違っていれば自分自身を起動し直す（Vulkan が使えない PC では Godot が自動で OpenGL に戻るので、2 回目は起動し直さない）
+func _relaunch_if_needed() -> bool:
+	if OS.has_feature("editor") or shot_args.has("shot") or shot_args.has("relaunched"):
+		return false
+	var want_fp := int(settings.quality) >= 3
+	var is_fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	if want_fp == is_fp:
+		return false
+	var args := PackedStringArray()
+	if want_fp:
+		args.append_array(["--rendering-method", "forward_plus"])
+	args.append_array(["--", "--relaunched"])
+	OS.create_process(OS.get_executable_path(), args)
+	get_tree().quit()
+	return true
+
+
 func _apply_quality() -> void:
 	var q := int(settings.quality)
+	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var env := world_env.environment
+	# Forward+ だけの効果：遮蔽（SSAO）、間接光（SSIL）、まぶしさのにじみ（グロー）、空気遠近（ボリュームフォグ）
+	# Electron 版（露出 0.42〜0.54）より地面が明るく白っぽく見えていたので露出を下げる。Compatibility はさらに明るく出るので強めに
+	env.tonemap_exposure = 0.88 if fp else 0.8
+	for m in terrain.materials:
+		m.set_shader_parameter("photo_grade", Vector3(1.08, 1.0, 1.0) if fp else Vector3(1.1, 0.72, 0.95))
+		m.set_shader_parameter("grade", 1.6 if fp else 1.2)   # 遠景（土地被覆の色）を近くの写真の明るさにそろえる
+	env.ssao_enabled = fp
+	env.ssao_radius = 1.5
+	env.ssao_intensity = 1.6
+	env.ssil_enabled = fp
+	env.glow_enabled = fp
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.05
+	env.volumetric_fog_enabled = fp
+	env.volumetric_fog_density = 0.00012
+	env.volumetric_fog_albedo = Color(0.82, 0.86, 0.92)
+	env.volumetric_fog_length = 2000.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if fp else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 1200.0 if fp else 600.0
+	sun.shadow_blur = 1.5 if fp else 1.0
 	sun.shadow_enabled = q > 0
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
@@ -736,5 +889,7 @@ func _screenshot_tick(dt: float) -> void:
 	if shot_time >= after:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(shot_args.shot)
+		if shot_args.has("rec-test"):
+			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
 		print("screenshot ", shot_args.shot, " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()

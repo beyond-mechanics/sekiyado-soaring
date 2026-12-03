@@ -11,7 +11,19 @@ var rudders: Array[Node3D] = []
 var props: Array[Node3D] = []
 var eye := Vector3(0, 0.5, -2.55)        # 操縦席の目の位置（機体座標）
 var tow_hook := Vector3(0, -0.36, -3.55)
+var panel := Vector3.ZERO               # 計器盤の位置（glTF に panel があれば）
 var _rest := {}                          # 部品の初期の姿勢
+# 主翼のしなり：骨 wing_L_0..3 / wing_R_0..3（根元→翼端）。静止形は 1 g 飛行のたわみ込み
+var skeleton: Skeleton3D
+var wing_bones := []                     # [[L0..L3], [R0..R3]] の骨番号
+var wing_joints := PackedFloat32Array()  # 根元・継ぎ目・翼端の翼幅方向の位置 |x| [m]
+var flex_per_g := 0.34                   # 荷重 1 g あたりの翼端のたわみ [m]
+var flex_hz := 2.2                       # 主翼の 1 次曲げの固有振動数 [Hz]
+var _flex := 1.0                         # いまの「翼が感じている荷重」[g]
+var _flex_v := 0.0
+var _flex_started := false
+var self_pilot: Node3D                   # 室内ビューで隠す自分（前席・左席）
+var hide_in_cockpit: Array[Node3D] = []
 var _brake_k := 0.0
 
 
@@ -23,7 +35,27 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	var root := scene.instantiate()
 	v.add_child(root)
 	v._collect(root)
+	v._setup_wing(model)
 	return v
+
+
+func _setup_wing(model: String) -> void:
+	if model == "super_dimona":
+		wing_joints = PackedFloat32Array([0.40, 3.15, 4.40, 7.70, 8.12])
+		flex_per_g = 0.08
+		flex_hz = 3.5
+	else:
+		wing_joints = PackedFloat32Array([0.10, 3.30, 6.05, 9.55, 9.96])
+	if skeleton == null:
+		return
+	for side in ["L", "R"]:
+		var ids := []
+		for i in 4:
+			ids.append(skeleton.find_bone("wing_%s_%d" % [side, i]))
+		if -1 in ids:
+			wing_bones.clear()
+			return
+		wing_bones.append(ids)
 
 
 func _collect(n: Node) -> void:
@@ -44,9 +76,17 @@ func _collect(n: Node) -> void:
 			rudders.append(n3)
 		elif nm == "eye_front" or nm == "eye_left":
 			eye = n3.position
+		elif nm == "pilot_1":
+			self_pilot = n3
+		elif nm.begins_with("panel_hood"):
+			hide_in_cockpit.append(n3)   # 室内ビューでは cockpit.gd の計器盤と庇を使う
+		elif nm == "panel":
+			panel = n3.position
 		elif nm == "tow_hook":
 			tow_hook = n3.position
 		_rest[n3] = n3.transform
+	if n is Skeleton3D and skeleton == null:
+		skeleton = n
 	if n is MeshInstance3D:
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for c in n.get_children():
@@ -77,3 +117,48 @@ func apply(s: FlightModel.State, dt: float) -> void:
 			w.rotate_object_local(Vector3.RIGHT, -spin)
 	for p in props:
 		p.rotate_object_local(Vector3.BACK, dt * s.rpm * 0.10472 * 0.35)
+	_bend_wings(s, dt)
+
+
+# 室内ビュー：自分のパイロット（頭の中にカメラが入る）と、二重になる計器盤の庇を隠す
+func set_cockpit_view(on: bool) -> void:
+	if self_pilot:
+		self_pilot.visible = not on
+	for n in hide_in_cockpit:
+		n.visible = not on
+
+
+# 主翼のしなり：翼が支える荷重（飛行中は荷重倍数、地上では揚力が付くまで 0 g＝自重で垂れる）に、
+# 1 次曲げの固有振動（ばね＋減衰）で遅れて追いつく。乱気流や引き起こしでは翼端が揺れる。
+# たわみの形は根元からの距離の 2 乗（片持ち梁の近似）。骨ごとの曲げ角は、区間の平均の傾きの差。
+func _bend_wings(s: FlightModel.State, dt: float) -> void:
+	if wing_bones.is_empty():
+		return
+	var target := s.g
+	if s.on_ground:
+		target = clampf(pow(s.ias / 22.0, 2.0), 0.0, 1.0)
+	target = clampf(target, -2.0, 6.0)
+	if dt <= 0.0 or not _flex_started:
+		# メニュー（駐機中）や飛び始め：揺れずにその形へ
+		_flex = target
+		_flex_v = 0.0
+		_flex_started = dt > 0.0
+	var w := TAU * flex_hz
+	var steps := maxi(1, ceili(dt / 0.01))
+	var h := minf(dt, 0.1) / steps
+	for i in steps:
+		var a := w * w * (target - _flex) - 2.0 * 0.12 * w * _flex_v
+		_flex_v += a * h
+		_flex += _flex_v * h
+	var d := flex_per_g * (_flex - 1.0)       # 静止形（1 g）からの翼端のたわみ [m]
+	var root := wing_joints[0]
+	var span := wing_joints[4] - root
+	var prev := 0.0
+	for k in 4:
+		var x0 := wing_joints[k] - root
+		var x1 := wing_joints[k + 1] - root
+		var slope := atan(d * (x1 * x1 - x0 * x0) / (span * span) / (x1 - x0))
+		for side in 2:
+			var b: int = wing_bones[side][k]
+			skeleton.set_bone_pose_rotation(b, skeleton.get_bone_rest(b).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, slope - prev))
+		prev = slope
