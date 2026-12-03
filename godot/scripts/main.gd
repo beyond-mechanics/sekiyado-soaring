@@ -34,6 +34,8 @@ var line_mesh: ImmediateMesh
 var camera: Camera3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
+var sky_mat: ShaderMaterial
+var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var mini_map: MiniMap
 var thermal_panel: Label
@@ -131,12 +133,12 @@ func _build_environment() -> void:
 	world_env = WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.28, 0.47, 0.78)
-	sm.sky_horizon_color = Color(0.70, 0.78, 0.86)
-	sm.ground_horizon_color = Color(0.66, 0.70, 0.72)
-	sm.ground_bottom_color = Color(0.35, 0.36, 0.33)
+	# 大気散乱の空（Preetham モデル、Electron 版の three.js Sky と同じ式）。太陽が低いと地平線が暖色に
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/sky.gdshader")
+	sky_mat = sm
 	sky.sky_material = sm
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	# 環境光は空の青を拾いすぎると航空写真が青白くなるので、少し暖かい灰色を混ぜる
@@ -153,6 +155,8 @@ func _build_environment() -> void:
 	env.fog_sky_affect = 0.25
 	env.fog_aerial_perspective = 0.5
 	world_env.environment = env
+	if shot_args.get("tonemap", "") == "agx":
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	if shot_args.has("nofog"):
 		env.fog_enabled = false
 	add_child(world_env)
@@ -165,15 +169,43 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
-# 時刻から太陽の向き（12 月の関宿のおおよその高度と方位）
+# 太陽の位置：関宿の緯度経度と今日の日付・時刻から（src/world/sky.js の sunPosition と同じ式）
+static func sun_position(hour: float) -> Vector2:
+	const LAT := 36.0157
+	const LON := 139.8166
+	var d := Time.get_datetime_dict_from_system()
+	var n := int(Time.get_unix_time_from_datetime_dict({"year": d.year, "month": d.month, "day": d.day}) - Time.get_unix_time_from_datetime_dict({"year": d.year, "month": 1, "day": 1})) / 86400 + 1
+	var B := TAU * (n - 81) / 364.0
+	var eot := 9.87 * sin(2.0 * B) - 7.53 * cos(B) - 1.5 * sin(B)   # 均時差 [分]
+	var solar := hour + (LON - 135.0) / 15.0 + eot / 60.0
+	var decl := deg_to_rad(23.44 * sin(TAU * (284 + n) / 365.0))
+	var H := deg_to_rad((solar - 12.0) * 15.0)
+	var phi := deg_to_rad(LAT)
+	var el := asin(sin(phi) * sin(decl) + cos(phi) * cos(decl) * cos(H))
+	var az := atan2(sin(H), cos(H) * sin(phi) - tan(decl) * cos(phi)) + PI   # 北から時計回り
+	return Vector2(el, az)
+
+
 func _set_sun(hour: float) -> void:
-	var day := clampf((hour - 6.7) / (16.5 - 6.7), 0.0, 1.0)
-	var elev := deg_to_rad(31.0) * sin(PI * day) + deg_to_rad(2.0)
-	var az := deg_to_rad(lerpf(118.0, 242.0, day))   # 北から時計回り
+	var sp := sun_position(hour)
+	var elev := maxf(sp.x, deg_to_rad(1.0))   # 日の出前・日没後は地平線すれすれで代用
+	var az := sp.y
 	var d := Vector3(sin(az) * cos(elev), sin(elev), -cos(az) * cos(elev))
 	sun.look_at_from_position(Vector3.ZERO, -d, Vector3.UP)
-	var low := 1.0 - smoothstep(0.05, 0.35, elev)
-	sun.light_color = Color(1.0, 0.95 - 0.15 * low, 0.88 - 0.3 * low)
+	# 太陽光：低いほど暖色で弱く（sky.js と同じ傾向。強さは Godot の露出に合わせて縮めてある）
+	var t := clampf(elev / 0.6, 0.0, 1.0)
+	sun.light_color = Color(1.0, 0.62 + 0.36 * t, 0.38 + 0.55 * t)
+	sun.light_energy = 0.35 + 0.95 * pow(clampf(elev / 0.9, 0.0, 1.0), 0.6)
+	if sky_mat:
+		sky_mat.set_shader_parameter("rayleigh", 2.6 if elev < 0.25 else 2.0)
+	# 霞の色：地平線付近の空の色に合わせる（低い太陽では暖色を混ぜる）
+	var env := world_env.environment
+	var low := 1.0 - smoothstep(0.05, 0.4, elev)
+	env.fog_light_color = Color(0.70, 0.77, 0.85).lerp(Color(0.86, 0.72, 0.58), low * 0.6) * (0.55 + 0.45 * t)
+	env.ambient_light_energy = 0.45 + 0.3 * t
+	# 板の雲も太陽の色で照らす（昼は白、夕方は暖色で少し暗く）
+	# 昼はほぼ白（空より明るく）、太陽が低いほど太陽光の暖色に寄せて少し暗く
+	_cloud_light = Vector3(1.0, 0.98, 0.96).lerp(Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b), 1.0 - 0.85 * t) * lerpf(0.82, 1.12, t)
 
 
 func _build_props() -> void:
@@ -241,6 +273,9 @@ func _apply_weather() -> void:
 	var vol: bool = int(settings.quality) >= 3 and RenderingServer.get_current_rendering_method() == "forward_plus" and not shot_args.has("novol")
 	clouds.show_billboards = not vol
 	clouds.build(atmo, height, settings.quality, sun.global_transform.basis.z)
+	clouds.material.set_shader_parameter("sun_tint", _cloud_light)
+	var fc := world_env.environment.fog_light_color
+	clouds.material.set_shader_parameter("haze", Vector3(fc.r, fc.g, fc.b))
 	volume_clouds.visible = vol
 	if vol:
 		volume_clouds.build(clouds, atmo, height)
