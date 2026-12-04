@@ -14,6 +14,10 @@ uniform float relief = 1.0;
 uniform vec3 photo_lo = vec3(0.0);
 uniform vec3 photo_hi = vec3(1.0);
 uniform vec2 photo_texel = vec2(0.000122, 0.000122);
+// 写真のくっきりさ（ぼかした写真との差を足すアンシャープマスク。空撮らしい精細さ）
+uniform float sharpen = 0.0;
+// 太陽の低さ（0＝高い、1＝地平線近く）。低いほど凹凸の陰影を強くし、林の木々の丸みも出す
+uniform float sun_low = 0.0;
 
 varying vec3 world_pos;
 // 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
@@ -48,6 +52,12 @@ void vertex() {
 void fragment() {
 	vec3 c = clamp((texture(photo, UV).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
 	float dist = length(world_pos - CAMERA_POSITION_WORLD);
+	if (sharpen > 0.0) {
+		// 2 段ぼかした写真との差（細かい模様だけ）を足す。遠くはミップが粗くなるので自然に弱まる
+		vec3 blur = clamp((texture(photo, UV, 2.0).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+		vec3 hp = clamp(c - blur, vec3(-0.12), vec3(0.12));
+		c = max(c + hp * sharpen * (1.0 - smoothstep(4000.0, 12000.0, dist)), 0.0);
+	}
 	float fade = 1.0 - smoothstep(60.0, 500.0, dist);
 	float g = texture(grain, world_pos.xz * grain_scale).r * 0.6 + texture(grain, world_pos.xz * grain_scale * 4.1).r * 0.4;
 	float pf = pbr_on * (1.0 - smoothstep(25.0, 700.0, dist));
@@ -78,14 +88,24 @@ void fragment() {
 	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 	c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 	if (relief > 0.0) {
-		float rf = relief * smoothstep(40.0, 250.0, dist) * (1.0 - smoothstep(2500.0, 6000.0, dist));
+		// 太陽が低いほど強く・遠くまで（夕方の空撮のような陰影）
+		float rk = 1.0 + 0.7 * sun_low;
+		float rf = relief * smoothstep(40.0, 250.0, dist) * (1.0 - smoothstep(3000.0 + 5000.0 * sun_low, 7000.0 + 7000.0 * sun_low, dist));
 		if (rf > 0.001) {
 			vec3 lw = vec3(0.299, 0.587, 0.114);
 			float l0 = dot(texture(photo, UV).rgb, lw);
 			float lx = dot(texture(photo, UV + vec2(photo_texel.x * 2.0, 0.0)).rgb, lw);
 			float lz = dot(texture(photo, UV + vec2(0.0, photo_texel.y * 2.0)).rgb, lw);
 			// 暗い所（林・影）を高いとみなす：明るさの傾きを法線の傾きに
-			vec2 grad = vec2(l0 - lx, l0 - lz) * 4.0 * rf;
+			vec2 grad = vec2(l0 - lx, l0 - lz) * 4.0 * rf * rk;
+			// 林（暗い緑）は木の一本一本の丸み：細かいノイズで法線を揺らす
+			float tree = smoothstep(0.30, 0.18, l0) * smoothstep(-0.01, 0.03, c.g - c.b);
+			if (tree > 0.01) {
+				vec2 q = world_pos.xz / 60.0;   // 模様の大きさ 約 6 m（木の樹冠）
+				float n0 = texture(grain, q).r;
+				vec2 tg = vec2(n0 - texture(grain, q + vec2(0.01, 0.0)).r, n0 - texture(grain, q + vec2(0.0, 0.01)).r);
+				grad += tg * 2.5 * tree * rf * rk * (1.0 - smoothstep(800.0, 2500.0, dist));
+			}
 			vec3 wn = normalize(vec3(-grad.x, 1.0, -grad.y));
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wn - vec3(0.0, 1.0, 0.0), 0.0)).xyz);
 		}

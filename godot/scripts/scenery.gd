@@ -173,7 +173,8 @@ func _build_instances(quality: int) -> void:
 			else:
 				_fix_instanced(mesh)
 				mmi.visibility_range_end = [600.0, 1200.0, 1500.0, 1800.0][quality]
-				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				# 家並みの影（画質「高」以上。夕方の長い影で町の立体感が出る）
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mmi)
 			total += ids.size()
 	protos.free()
