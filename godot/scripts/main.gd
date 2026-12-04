@@ -35,6 +35,7 @@ var camera: Camera3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
 var sky_mat: ShaderMaterial
+var _sun_low := 0.0
 var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var mini_map: MiniMap
@@ -206,6 +207,31 @@ func _set_sun(hour: float) -> void:
 	# 板の雲も太陽の色で照らす（昼は白、夕方は暖色で少し暗く）
 	# 昼はほぼ白（空より明るく）、太陽が低いほど太陽光の暖色に寄せて少し暗く
 	_cloud_light = Vector3(1.0, 0.98, 0.96).lerp(Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b), 1.0 - 0.85 * t) * lerpf(0.82, 1.12, t)
+	_sun_low = low
+	_apply_golden()
+
+
+# 夕方（太陽が低い時）の空撮らしさ：太陽側の霞が光る、影が長く遠くまで、コントラストと彩度を少し上げる
+func _apply_golden() -> void:
+	if world_env == null or sun == null:
+		return
+	var env := world_env.environment
+	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var low := _sun_low
+	env.fog_sun_scatter = 0.15 + 0.45 * low
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.0 + 0.10 * low
+	env.adjustment_saturation = 1.0 + 0.12 * low
+	env.adjustment_brightness = 1.0
+	# 低い太陽の影は長いので、影を描く距離を延ばす（画質「低」は影なし）
+	var base := 1200.0 if fp else 600.0
+	if int(settings.quality) >= 2:
+		base *= 1.0 + 1.5 * low
+	sun.directional_shadow_max_distance = base
+	sun.shadow_blur = (1.5 if fp else 1.0) * (1.0 + 0.6 * low)
+	if terrain:
+		for m in terrain.materials:
+			m.set_shader_parameter("sun_low", low)
 
 
 func _build_props() -> void:
@@ -889,6 +915,9 @@ func _apply_quality() -> void:
 	sun.directional_shadow_max_distance = 1200.0 if fp else 600.0
 	sun.shadow_blur = 1.5 if fp else 1.0
 	sun.shadow_enabled = q > 0
+	for m in terrain.materials:
+		m.set_shader_parameter("sharpen", 0.0 if q == 0 else (0.6 if q == 1 else 0.9))
+	_apply_golden()
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
 	RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else 2048, true)
