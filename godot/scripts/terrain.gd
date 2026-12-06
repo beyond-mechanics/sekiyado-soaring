@@ -27,6 +27,11 @@ var pixel_meters := 1.0
 var far_n := 0
 var far_half := 0.0
 var far_h := PackedInt32Array()
+# 最遠景（遠景の外側、約 800 km 四方。日本アルプス・会津の山々・太平洋の海岸線まで）
+var outer_n := 0
+var outer_half := 0.0
+var outer_h := PackedInt32Array()
+const FAR_BLEND := 6000.0   # 遠景の外周 6 km で最遠景の標高へなめらかにつなぐ
 # 土地被覆
 var landcover := {}
 var lc_mid: Image = null
@@ -82,6 +87,14 @@ func load_data() -> void:
 		far_h.resize(cnt)
 		for i in cnt:
 			far_h[i] = fb.decode_s16(16 + i * 2)
+	var ob := FileAccess.get_file_as_bytes(DATA + "outer_dem.bin")
+	if ob.size() > 16:
+		outer_n = ob.decode_u32(0)
+		outer_half = ob.decode_float(4)
+		var cnt := (outer_n + 1) * (outer_n + 1)
+		outer_h.resize(cnt)
+		for i in cnt:
+			outer_h[i] = ob.decode_s16(16 + i * 2)
 	var lc = _json("landcover.json")
 	if lc is Dictionary:
 		landcover = lc
@@ -102,18 +115,27 @@ func _sample(h: PackedFloat64Array, xmin: float, zmin: float, width: float, dept
 	return (h[j * n + i] * (1.0 - a) + h[j * n + i + 1] * a) * (1.0 - b) + (h[(j + 1) * n + i] * (1.0 - a) + h[(j + 1) * n + i + 1] * a) * b
 
 
+static func _grid_sample(h: PackedInt32Array, N: int, half: float, x: float, z: float) -> float:
+	var u := (x + half) / (2.0 * half) * N
+	var v := (z + half) / (2.0 * half) * N
+	var i := clampi(int(floorf(u)), 0, N - 1)
+	var j := clampi(int(floorf(v)), 0, N - 1)
+	var a := clampf(u - i, 0.0, 1.0)
+	var b := clampf(v - j, 0.0, 1.0)
+	var n := N + 1
+	return (h[j * n + i] * (1.0 - a) + h[j * n + i + 1] * a) * (1.0 - b) + (h[(j + 1) * n + i] * (1.0 - a) + h[(j + 1) * n + i + 1] * a) * b
+
+
 func _far_sample(x: float, z: float) -> float:
 	if far_n == 0:
 		return field_elevation
-	var N := far_n
-	var u := (x + far_half) / (2.0 * far_half) * N
-	var v := (z + far_half) / (2.0 * far_half) * N
-	var i := clampi(int(floorf(u)), 0, N - 1)
-	var j := clampi(int(floorf(v)), 0, N - 1)
-	var a := u - i
-	var b := v - j
-	var n := N + 1
-	return (far_h[j * n + i] * (1.0 - a) + far_h[j * n + i + 1] * a) * (1.0 - b) + (far_h[(j + 1) * n + i] * (1.0 - a) + far_h[(j + 1) * n + i + 1] * a) * b
+	var edge := far_half - maxf(absf(x), absf(z))
+	if outer_n == 0 or edge >= FAR_BLEND:
+		return _grid_sample(far_h, far_n, far_half, x, z)
+	var o := _grid_sample(outer_h, outer_n, outer_half, x, z)
+	if edge <= 0.0:
+		return o
+	return lerpf(o, _grid_sample(far_h, far_n, far_half, x, z), edge / FAR_BLEND)
 
 
 # 地面の標高 [m]（terrain.js の makeHeight と同じ）
@@ -224,10 +246,18 @@ func build(quality: int) -> void:
 		var mi := _grid_mesh("遠景", -far_half, -far_half, 2.0 * far_half, 2.0 * far_half, segs, segs, m, Rect2(wxmin + 60.0, wzmin + 60.0, wsize - 120.0, wsize - 120.0), true)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		# 最遠景（約 800 km 四方、遠景はくり抜く。重なる縁は遠景の下に潜らせる）
+		if outer_n > 0:
+			m.set_shader_parameter("outer_on", 1.0)
+			var osegs := outer_n / (2 if quality == 0 else 1)
+			var inner := Rect2(-far_half, -far_half, 2.0 * far_half, 2.0 * far_half)
+			var oi := _grid_mesh("最遠景", -outer_half, -outer_half, 2.0 * outer_half, 2.0 * outer_half, osegs, osegs, m, inner.grow(-3000.0), true, inner, 40.0)
+			oi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(oi)
 
 
 # 格子状のメッシュ。hole の中に収まる三角形は作らない。far=true なら遠景（8 km 四方の縁を少し下げて重なりを隠す）
-func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, mat: Material, hole: Rect2, far := false) -> MeshInstance3D:
+func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, mat: Material, hole: Rect2, far := false, lower_rect := Rect2(), lower := 3.0) -> MeshInstance3D:
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var normals := PackedVector3Array()
@@ -237,14 +267,14 @@ func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: fl
 	normals.resize(verts.size())
 	var hgrid := PackedFloat32Array()
 	hgrid.resize(verts.size())
-	var wide_rect := Rect2(wxmin, wzmin, wsize, wsize)
+	var wide_rect := lower_rect if lower_rect.size.x > 0.0 else Rect2(wxmin, wzmin, wsize, wsize)
 	for j in nz + 1:
 		var z := zmin + depth * j / nz
 		for i in n:
 			var x := xmin + width * i / nx
 			var h := height(x, z)
 			if far and wide_rect.has_point(Vector2(x, z)):
-				h -= 3.0
+				h -= lower
 			hgrid[j * n + i] = h
 			verts[j * n + i] = Vector3(x, h, z)
 			uvs[j * n + i] = Vector2(float(i) / nx, float(j) / nz)

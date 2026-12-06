@@ -112,7 +112,7 @@ func _ready() -> void:
 	add_child(tow_model)
 
 	camera = Camera3D.new()
-	camera.far = 200000.0
+	camera.far = 500000.0
 	camera.near = 0.15
 	add_child(camera)
 	camera.make_current()
@@ -152,7 +152,7 @@ func _build_environment() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.70, 0.77, 0.85)
-	env.fog_density = 0.000035
+	env.fog_density = 0.00001
 	env.fog_sky_affect = 0.25
 	env.fog_aerial_perspective = 0.5
 	world_env.environment = env
@@ -349,7 +349,7 @@ func reset_flight(fly: bool) -> void:
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
 	var a := FlightModel.aircraft(type)
-	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 600.0))
+	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
