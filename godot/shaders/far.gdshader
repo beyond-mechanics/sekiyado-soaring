@@ -43,6 +43,7 @@ vec3 class_color(float v) {
 uniform sampler2D mid_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec3 mid_rect = vec3(-25000.0, -25000.0, 0.00002);
 uniform float mid_on = 0.0;
+uniform float mid_gain = 0.88;   // 遠くの写真は霞の分だけ近くより暗めに見える方が自然
 uniform vec3 photo_lo = vec3(0.0);
 uniform vec3 photo_hi = vec3(1.0);
 uniform vec3 photo_grade = vec3(1.08, 1.0, 1.0);
@@ -97,7 +98,7 @@ void fragment() {
 			vec3 c = clamp((texture(mid_photo, uv).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
 			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
-			col = mix(col, c, f);
+			col = mix(col, c * mid_gain, f);
 		}
 	}
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
