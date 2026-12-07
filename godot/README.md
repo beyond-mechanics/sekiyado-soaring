@@ -14,7 +14,7 @@
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
-| `scripts/cockpit.gd`・`panel_2d.gd` | 室内ビューの計器盤（速度計・バリオ・高度計・コンパス・デジタル昇降計）、操縦桿・レバー・ヨーストリング |
+| `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナは回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
 | `scripts/sim_audio.gd` | 効果音（風切り音・バリオ・エンジン・車輪・バフェット・索の離脱音）。音源ファイルは使わず起動時に合成 |
 | `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |

@@ -11,6 +11,8 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 | `props/glider_trailer.py` | `glider_trailer.glb`・`_lod1` | グライダー運搬用の密閉トレーラー（ピストの横に 3 台） |
 | `props/windsock.py` | `windsock.glb`・`_lod1` | 吹き流し（風向で回り、風が弱いと垂れる） |
 | `props/pist_tent.py` | `pist_tent.glb`・`_lod1` | ピストのワンタッチテント・机・椅子・クーラーボックス・無線機 |
+| `cockpit/duo_discus_t_cockpit.py` | `godot/data/models/cockpit_duo_discus_t.glb` | Duo Discus T 前席の内装（Godot のコックピット視点用） |
+| `cockpit/super_dimona_cockpit.py` | `godot/data/models/cockpit_super_dimona.glb` | Super Dimona の両席の内装（同上） |
 
 小物の置き場所は `src/world/props.js` の `PLACES`（滑走路座標）。実際の位置が分かったらここを直します。
 
@@ -58,3 +60,21 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 - **マテリアル**：Principled BSDF の基本色・粗さ・金属・クリアコート・アルファだけ（glTF の metallic-roughness と KHR_materials_clearcoat に載る範囲）。テクスチャを使うときは 2K まで。キャノピーの材質名は `canopy_glass` にする（Godot はこの名前でフレネルのガラス `godot/materials/canopy_glass.tres` に差し替える）。
 - **写真**：参考にした部員の写真はリポジトリにもビルドにも入れない（顔が写っているため）。登録記号（JA…）も入れない。
 - **寸法**：公開諸元と写真からの目測で作る近似形状。メーカー図面や市販モデルの複製はしない。
+
+## 操縦席の内装（`cockpit/`）
+
+コックピット視点でだけ使う内装です（LOD1 は作らない）。機体スクリプトの胴体断面とキャノピーの形をそのまま読み込み、
+内壁・操縦席の縁・キャノピー枠の内側・計器盤・グレアシールド・座席・ペダル・操縦桿・レバー・自分の脚と胴とハーネスを作ります。
+共通部品は `cockpit/parts.py`。出力は Godot 専用なので `godot/data/models/` に直接書き出します。
+
+```bash
+python blender/cockpit/duo_discus_t_cockpit.py --out godot/data/models
+python blender/cockpit/super_dimona_cockpit.py --out godot/data/models
+godot --headless --path godot --import     # 取り込み直し
+```
+
+- 計器は**目印の空ノード**だけを置き、文字盤・針・画面は Godot（`godot/scripts/cockpit.gd`）が描きます。
+  `inst_<種類>_<呼び径mm>`（丸型計器：asi・alt・vario・rpm・map・oilt・cht・fuel・slip）、`scr_<種類>_<幅mm>x<高さmm>`（画面：lxvario・flarm・radio・xpdr・engine）。
+  ローカル Z が盤面の外向き。計器を足す・動かすときはスクリプトの `inst` の表の数字を変えるだけです。
+- 動く部品は回転なしのノードで原点が支点：`stick`／`stick_2`・`pedal_L/R`（`_2`）・`brake_lever`・`trim_lever`・`throttle`・`prop_lever`・`choke`・`compass_card`。右手は `grip_R`、右肩は `shoulder_R`、目は `eye`。
+- 色はスクリプト冒頭の `COLORS`、計器盤の位置と傾きは `PANEL_ORIGIN`・`PANEL_TILT`。**実機の写真が届いたら、まずここと計器の表を合わせます。**
