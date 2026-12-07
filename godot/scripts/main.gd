@@ -348,6 +348,8 @@ func reset_flight(fly: bool) -> void:
 		x = -hs * 1900.0
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
+	if shot_args.has("hdg"):
+		heading = deg_to_rad(float(shot_args.hdg))   # 画面確認用：機首方位 [度]
 	var a := FlightModel.aircraft(type)
 	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
