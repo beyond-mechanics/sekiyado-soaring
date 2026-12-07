@@ -16,6 +16,7 @@ varying float py;   // 板の中心からの高さ [m]（画素ごとの高さ�
 varying float psz;
 varying vec3 wpix;     // 板の上の画素の位置
 varying vec4 cloud;    // 雲全体の中心（世界座標）と半径
+varying float cbase;   // 雲底の高さ [m]
 
 void vertex() {
 	vec2 sz = INSTANCE_CUSTOM.xy;
@@ -30,6 +31,8 @@ void vertex() {
 	psz = sz.y;
 	wpix = world;
 	cloud = vec4(center + COLOR.xyz, max(COLOR.w, 1.0));
+	cbase = cloud.y;
+	cloud.y += cloud.w * 0.45;   // 陰の基準は雲底より少し上（雲の塊の中心）
 	to_cam = normalize(CAMERA_POSITION_WORLD - center);
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
 }
@@ -68,5 +71,7 @@ void fragment() {
 	float dist = length(CAMERA_POSITION_WORLD - center);
 	col = mix(col, haze, smoothstep(8000.0, 50000.0, dist) * 0.7);
 	ALBEDO = col * bright;
-	ALPHA = t.a * 0.92;
+	// 雲底は平ら：雲底より下の部分は消す（横から見ると底がまっすぐ）
+	float flat_base = smoothstep(cbase - 12.0, cbase + 30.0, wpix.y);
+	ALPHA = t.a * 0.92 * flat_base;
 }
