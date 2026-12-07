@@ -30,6 +30,12 @@ jobs:
               --render "out/$n.png" --views front34,side --samples 8 2>&1 | tee -a build.log | grep -E "^\[|Error|Traceback" || true
             test -s "out/models/$n.glb" && test -s "out/models/${n}_lod1.glb" && test -s "out/${n}_front34.png"
           done
+          for f in blender/cockpit/*_cockpit.py; do
+            n=$(basename "$f" _cockpit.py)
+            "$RUNNER_TEMP/blender/blender" -b --factory-startup -P "$f" -- --out out/models --blend "out/cockpit_$n.blend" \
+              2>&1 | tee -a build.log | grep -E "^\[|Error|Traceback" || true
+            test -s "out/models/cockpit_$n.glb"
+          done
           ! grep -q Traceback build.log
       - uses: actions/upload-artifact@v4
         if: always()

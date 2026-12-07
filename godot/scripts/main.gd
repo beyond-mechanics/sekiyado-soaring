@@ -949,6 +949,9 @@ func _screenshot_tick(dt: float) -> void:
 	shot_time += dt
 	if shot_args.has("cam"):
 		cam_mode = int(shot_args.cam)
+	if shot_args.has("look"):          # 見回し：--look=左右,上下[,ズーム]（ラジアン）
+		var lv: PackedFloat64Array = str(shot_args.look).split_floats(",")
+		look = Vector3(lv[0], lv[1], lv[2] if lv.size() > 2 else 1.0)
 	if shot_args.has("pitch") and active:
 		ctl.pitch = float(shot_args.pitch)
 	var after := float(shot_args.get("after", "3"))
