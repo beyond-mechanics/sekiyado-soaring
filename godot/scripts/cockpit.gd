@@ -1,33 +1,43 @@
-# コックピット（室内ビュー）：計器盤（丸型計器とデジタル昇降計）、グレアシールド、操縦桿・エアブレーキレバー・トリム・
-# 曳航索の離脱ノブ（モーターグライダーはスロットル）、キャノピーの縁、自分の脚と右腕、ヨーストリング。
-# src/ui/cockpit.js の移植。座標は機体基準（x = 右, y = 上, -z = 前）で、three.js 版と同じ数字をそのまま使う。
-# 計器盤は SubViewport の中の 2D 描画（Panel2D）を板に貼る。描き直しは 0.1 秒ごと。
+# コックピット（室内ビュー）。内装の形は Blender 製の glTF（data/models/cockpit_<機体>.glb、blender/cockpit/*.py）を読み、
+# その中の目印のノードに、計器の文字盤・立体の針・デジタル画面・コンパスカードを付けて動かす。
+#   inst_<種類>_<呼び径mm>       丸型計器（asi・alt・vario・rpm・map・oilt・cht・fuel・slip）
+#   scr_<種類>_<幅mm>x<高さmm>   デジタル画面（lxvario・flarm・radio・xpdr・engine）
+#   stick / stick_2・pedal_L/R(_2)・brake_lever・trim_lever・throttle・prop_lever・choke・compass_card
+#   grip_R（右手）・shoulder_R（右肩）
+# 文字盤は起動時に 1 回描いてミップマップ付きの画像にし、針は毎フレーム回す。画面は 0.1 秒ごとに描き直す。
 class_name Cockpit
 extends Node3D
 
-const LAYOUT := {
-	"glider": {"width": 0.52, "panel": Vector3(0, 0.34, -3.02), "hip": Vector3(0, -0.12, -2.42), "stick": Vector3(0, -0.24, -2.8), "feet": -3.28,
-		"sill": [0.29, 0.22, -3.25, -2.05], "brake": Vector3(-0.245, 0.06, -2.62), "trim": Vector3(-0.225, -0.02, -2.42), "release": Vector3(-0.12, 0.14, -2.96), "yaw": Vector3(0, 0.63, -2.98)},
-	"dimona": {"width": 0.6, "panel": Vector3(0, 0.47, -1.5), "panel_x": -0.14, "panel_drop": 0.07, "housing": 0.98, "hip": Vector3(-0.3, 0.02, -0.78), "stick": Vector3(-0.3, -0.1, -1.18), "feet": -1.72,
-		"sill": [0.6, 0.4, -1.65, -0.4], "brake": Vector3(0.0, 0.25, -1.05), "throttle": Vector3(0.0, 0.3, -1.3), "yaw": Vector3(-0.3, 0.86, -1.42)},
-}
-const W := 1024
-const H := 440
+const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona"}
+const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42)}
+# 室内ビューで隠す外形 glb の部品（この内装に同じものがあるもの）
+const HIDE := {"glider": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"], "dimona": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"]}
+const PX_PER_MM := 4.0
+const FACE_SCALE := 0.9          # 呼び径に対する文字盤の直径
 
 var type := "glider"
 var eye := Vector3.ZERO
-var stick: Node3D
-var brake: Node3D
-var trim: Node3D
-var throttle: Node3D
+var nodes := {}                  # 名前 → Node3D（glb の中）
+var sticks: Array[Node3D] = []
+var pedals_l: Array[Node3D] = []
+var pedals_r: Array[Node3D] = []
 var hand: MeshInstance3D
 var arm: MeshInstance3D
-var shoulder := Vector3.ZERO
 var yaw: Node3D
-var viewport: SubViewport
-var face2d: Panel2D
+var dials := []                  # {kind, needles: [Node3D], value: float, extra}
+var compass_card: Node3D
+var faces_vp: SubViewport
+var faces_mats: Array[StandardMaterial3D] = []
+var screens_vp: SubViewport
+var screens: CockpitScreens
 var _timer := 0.0
-var _mats := {}
+var _prev_heading := 0.0
+var _turn := 0.0
+var _oil := 15.0
+var _cht := 15.0
+var _compass_swing := 0.0
+var _compass_v := 0.0
+var _smooth := {}
 
 
 static func create(visual: AircraftVisual, kind: String) -> Cockpit:
@@ -37,11 +47,11 @@ static func create(visual: AircraftVisual, kind: String) -> Cockpit:
 	c.eye = visual.eye
 	c.visible = false
 	visual.add_child(c)
-	c._build(visual.panel if visual.panel != Vector3.ZERO else LAYOUT[kind].panel)
+	c._build(visual)
 	return c
 
 
-func _mat(col: Color, rough := 0.8, metal := 0.0) -> StandardMaterial3D:
+func _mat(col: Color, rough := 0.6, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
@@ -59,20 +69,180 @@ func _add(mesh: Mesh, m: Material, pos: Vector3, parent: Node3D = self) -> MeshI
 	return o
 
 
-func _box(x: float, y: float, z: float) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = Vector3(x, y, z)
-	return b
+func _walk(n: Node) -> void:
+	if n is Node3D:
+		nodes[String(n.name)] = n
+	if n is MeshInstance3D:
+		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in n.get_children():
+		_walk(c)
 
 
-func _cyl(top: float, bottom: float, h: float, seg := 12) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = top
-	c.bottom_radius = bottom
-	c.height = h
-	c.radial_segments = seg
-	c.rings = 1
-	return c
+func _build(visual: AircraftVisual) -> void:
+	var path := "res://data/models/cockpit_%s.glb" % MODELS[type]
+	if not ResourceLoader.exists(path):
+		push_warning("内装がありません: " + path)
+		return
+	var root := (load(path) as PackedScene).instantiate()
+	add_child(root)
+	_walk(root)
+	for nm in HIDE[type]:
+		var n := visual.find_child(nm, true, false)
+		if n is Node3D:
+			visual.hide_in_cockpit.append(n)
+	if nodes.has("eye"):
+		eye = (nodes.eye as Node3D).position
+		visual.eye = eye
+	for k in ["stick", "stick_2"]:
+		if nodes.has(k):
+			sticks.append(nodes[k])
+	for suf in ["", "_2"]:
+		if nodes.has("pedal_L" + suf):
+			pedals_l.append(nodes["pedal_L" + suf])
+			pedals_r.append(nodes["pedal_R" + suf])
+	_build_dials()
+	_build_screens()
+	_build_arm()
+	_build_yaw_string()
+
+
+# ---------------- 丸型計器 ----------------
+func _build_dials() -> void:
+	var kinds := []
+	var inst := []
+	for nm in nodes:
+		if nm.begins_with("inst_"):
+			var parts: PackedStringArray = nm.split("_")
+			inst.append([nodes[nm], parts[1], int(parts[2])])
+			if not parts[1] in kinds:
+				kinds.append(parts[1])
+	faces_vp = SubViewport.new()
+	faces_vp.size = Vector2i(2048, 2048)
+	faces_vp.disable_3d = true
+	faces_vp.transparent_bg = false
+	faces_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var f := InstrumentFaces.new()
+	f.kinds = kinds
+	f.aircraft = type
+	f.size = Vector2(2048, 2048)
+	faces_vp.add_child(f)
+	add_child(faces_vp)
+	var tex := faces_vp.get_texture()
+	var k := float(InstrumentFaces.CELL) / 2048.0
+	var needle_mat := _mat(Color("#f2f0e6"), 0.5)
+	needle_mat.emission_enabled = true
+	needle_mat.emission = Color("#f2f0e6")
+	needle_mat.emission_energy_multiplier = 0.25
+	var hub_mat := _mat(Color("#101010"), 0.4)
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.albedo_color = Color(0.6, 0.65, 0.7, 0.07)
+	glass.roughness = 0.05
+	glass.metallic_specular = 1.0
+	for it in inst:
+		var node: Node3D = it[0]
+		var kind: String = it[1]
+		var d: float = it[2] * 0.001 * FACE_SCALE
+		var idx := kinds.find(kind)
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex
+		m.uv1_scale = Vector3(k, k, 1.0)
+		var cell := InstrumentFaces.cell_rect(idx)
+		m.uv1_offset = Vector3(cell.position.x / 2048.0, cell.position.y / 2048.0, 0.0)
+		m.roughness = 0.7
+		m.metallic_specular = 0.25
+		m.emission_enabled = true
+		m.emission = Color.WHITE
+		m.emission_texture = tex
+		m.emission_energy_multiplier = 0.12
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		faces_mats.append(m)
+		var q := QuadMesh.new()
+		q.size = Vector2(d, d)
+		_add(q, m, Vector3(0, 0, 0.0012), node)
+		var gq := QuadMesh.new()
+		gq.size = Vector2(d * 1.02, d * 1.02)
+		_add(gq, glass, Vector3(0, 0, 0.0068), node)
+		var dial := {"kind": kind, "needles": [], "d": d}
+		match kind:
+			"alt":
+				dial.needles = [_needle(node, d * 0.42, d * 0.10, d * 0.035, needle_mat, 0.0032), _needle(node, d * 0.27, d * 0.06, d * 0.06, needle_mat, 0.0024)]
+			"slip":
+				dial.needles = [_plane_symbol(node, d, needle_mat)]
+				var ball := _add(_sphere(d * 0.045), hub_mat, Vector3(0, -d * 0.259, 0.0025), node)
+				dial.ball = ball
+			_:
+				dial.needles = [_needle(node, d * 0.40, d * 0.10, d * 0.04, needle_mat, 0.0028)]
+		var cap := CylinderMesh.new()
+		cap.top_radius = d * 0.045
+		cap.bottom_radius = d * 0.05
+		cap.height = 0.003
+		cap.radial_segments = 16
+		var hub := _add(cap, hub_mat, Vector3(0, 0, 0.0045), node)
+		hub.rotation.x = PI / 2.0
+		if kind == "slip":
+			hub.visible = false
+		dials.append(dial)
+	if nodes.has("compass_card"):
+		compass_card = _compass_card(nodes.compass_card, tex)
+	_bake_faces()
+
+
+# 文字盤を描いたら画像に写し、ミップマップを付けて差し替える（斜めや遠目でちらつかないように）
+func _bake_faces() -> void:
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(faces_vp):
+		return
+	var img := faces_vp.get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	img.generate_mipmaps()
+	var it := ImageTexture.create_from_image(img)
+	for m in faces_mats:
+		m.albedo_texture = it
+		if m.emission_enabled:
+			m.emission_texture = it
+	faces_vp.queue_free()
+	faces_vp = null
+
+
+# 根元が太く先が細い針（ローカル +Y へ伸びる。pivot をローカル Z まわりに回す）
+func _needle(parent: Node3D, length: float, tail: float, w: float, m: Material, z: float) -> Node3D:
+	var pv := Node3D.new()
+	pv.position = Vector3(0, 0, z)
+	parent.add_child(pv)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.BACK)
+	var pts := [Vector2(-w * 0.5, -tail), Vector2(w * 0.5, -tail), Vector2(w * 0.28, length * 0.85), Vector2(0, length), Vector2(-w * 0.28, length * 0.85)]
+	for i in [2, 1, 0, 4, 2, 0, 3, 2, 4]:
+		st.add_vertex(Vector3(pts[i].x, pts[i].y, 0))
+	_add(st.commit(), m, Vector3.ZERO, pv)
+	return pv
+
+
+# 旋回計の飛行機の印（横棒の翼と丸い胴）
+func _plane_symbol(parent: Node3D, d: float, m: Material) -> Node3D:
+	var pv := Node3D.new()
+	pv.position = Vector3(0, d * 0.02, 0.003)
+	parent.add_child(pv)
+	var wing := BoxMesh.new()
+	wing.size = Vector3(d * 0.62, d * 0.028, 0.0008)
+	_add(wing, m, Vector3.ZERO, pv)
+	var tail := BoxMesh.new()
+	tail.size = Vector3(d * 0.16, d * 0.02, 0.0008)
+	_add(tail, m, Vector3(0, d * 0.07, 0), pv)
+	var fin := BoxMesh.new()
+	fin.size = Vector3(d * 0.02, d * 0.07, 0.0008)
+	_add(fin, m, Vector3(0, d * 0.05, 0), pv)
+	var body := CylinderMesh.new()
+	body.top_radius = d * 0.045
+	body.bottom_radius = d * 0.045
+	body.height = 0.0012
+	body.radial_segments = 16
+	var b := _add(body, m, Vector3.ZERO, pv)
+	b.rotation.x = PI / 2.0
+	return pv
 
 
 func _sphere(r: float) -> SphereMesh:
@@ -84,132 +254,161 @@ func _sphere(r: float) -> SphereMesh:
 	return s
 
 
-# three.js の CapsuleGeometry(r, length) は半球を除いた長さ。Godot の CapsuleMesh は全長
-func _capsule(r: float, length: float) -> CapsuleMesh:
-	var c := CapsuleMesh.new()
-	c.radius = r
-	c.height = length + 2.0 * r
-	c.radial_segments = 10
-	c.rings = 4
-	return c
+# コンパスのカード：方位を印刷した円筒。操縦者の側（後ろ）から読むと機首方位になる（向きは instrument_faces.gd の帯と対）
+func _compass_card(parent: Node3D, tex: Texture2D) -> Node3D:
+	var pv := Node3D.new()
+	parent.add_child(pv)
+	var r := 0.024
+	var h := 0.02
+	var n := 72
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var v0 := InstrumentFaces.STRIP.position.y / 2048.0
+	var v1 := (InstrumentFaces.STRIP.position.y + InstrumentFaces.STRIP.size.y * 0.75) / 2048.0
+	for i in n:
+		var a0 := PI + float(i) / n * TAU
+		var a1 := PI + float(i + 1) / n * TAU
+		var u0 := 1.0 - float(i) / n
+		var u1 := 1.0 - float(i + 1) / n
+		var p00 := Vector3(sin(a0) * r, -h / 2, -cos(a0) * r)
+		var p01 := Vector3(sin(a0) * r, h / 2, -cos(a0) * r)
+		var p10 := Vector3(sin(a1) * r, -h / 2, -cos(a1) * r)
+		var p11 := Vector3(sin(a1) * r, h / 2, -cos(a1) * r)
+		var n0 := Vector3(sin(a0), 0, -cos(a0))
+		var n1 := Vector3(sin(a1), 0, -cos(a1))
+		for q in [[p00, n0, Vector2(u0, v1)], [p11, n1, Vector2(u1, v0)], [p01, n0, Vector2(u0, v0)],
+				[p00, n0, Vector2(u0, v1)], [p10, n1, Vector2(u1, v1)], [p11, n1, Vector2(u1, v0)]]:
+			st.set_normal(q[1])
+			st.set_uv(q[2])
+			st.add_vertex(q[0])
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.roughness = 0.5
+	m.emission_enabled = true
+	m.emission = Color.WHITE
+	m.emission_texture = tex
+	m.emission_energy_multiplier = 0.1
+	m.cull_mode = BaseMaterial3D.CULL_BACK
+	faces_mats.append(m)
+	_add(st.commit(), m, Vector3.ZERO, pv)
+	# 基準線（オレンジの縦線）
+	var lub := BoxMesh.new()
+	lub.size = Vector3(0.0012, h * 1.3, 0.0012)
+	var lm := _mat(Color("#ff8a20"), 0.5)
+	lm.emission_enabled = true
+	lm.emission = Color("#ff8a20")
+	lm.emission_energy_multiplier = 0.4
+	_add(lub, lm, Vector3(0, 0, r + 0.003), parent)
+	return pv
 
 
-func _build(panel_pos: Vector3) -> void:
-	var L: Dictionary = LAYOUT[type]
-	var M := {
-		"dark": _mat(Color8(0x1c, 0x1f, 0x22), 0.7), "panel": _mat(Color8(0x2a, 0x2e, 0x31), 0.85), "gel": _mat(Color8(0xb9, 0xbd, 0xbd), 0.5),
-		"black": _mat(Color8(0x11, 0x12, 0x14), 0.5), "blue": _mat(Color8(0x2f, 0x62, 0xc9), 0.4), "green": _mat(Color8(0x3a, 0x9a, 0x4a), 0.4),
-		"yellow": _mat(Color8(0xe8, 0xc2, 0x2a), 0.4), "red": _mat(Color8(0xc8, 0x3a, 0x2c), 0.5), "metal": _mat(Color8(0xa9, 0xae, 0xb2), 0.3, 0.8),
-		"suit": _mat(Color8(0x2b, 0x3a, 0x52), 0.9), "shoe": _mat(Color8(0x2a, 0x25, 0x22), 0.8), "skin": _mat(Color8(0xd9, 0xb5, 0x9a), 0.7),
-	}
-	_mats = M
-	var width: float = L.width
-	var height := width * H / W
-	var px: float = L.get("panel_x", 0.0)
-	var housing: float = L.get("housing", width)
+# ---------------- デジタル画面 ----------------
+func _build_screens() -> void:
+	var items := []
+	for nm in nodes:
+		if nm.begins_with("scr_"):
+			var parts: PackedStringArray = nm.split("_")
+			var wh: PackedStringArray = parts[2].split("x")
+			items.append([nodes[nm], parts[1], Vector2(float(wh[0]), float(wh[1]))])
+	if items.is_empty():
+		return
+	# 棚詰め（幅 1024 px）
+	var rects := {}
+	var x := 0.0
+	var y := 0.0
+	var row_h := 0.0
+	for it in items:
+		var px: Vector2 = it[2] * PX_PER_MM
+		if x + px.x > 1024.0:
+			x = 0.0
+			y += row_h
+			row_h = 0.0
+		rects[it[1]] = Rect2(Vector2(x, y), px)
+		x += px.x
+		row_h = maxf(row_h, px.y)
+	var hgt := int(ceil((y + row_h) / 64.0) * 64.0)
+	screens_vp = SubViewport.new()
+	screens_vp.size = Vector2i(1024, hgt)
+	screens_vp.disable_3d = true
+	screens_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	screens = CockpitScreens.new()
+	screens.rects = rects
+	screens.kind = type
+	screens.size = Vector2(1024, hgt)
+	screens_vp.add_child(screens)
+	add_child(screens_vp)
+	var tex := screens_vp.get_texture()
+	for it in items:
+		var node: Node3D = it[0]
+		var r: Rect2 = rects[it[1]]
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex
+		m.uv1_scale = Vector3(r.size.x / 1024.0, r.size.y / hgt, 1.0)
+		m.uv1_offset = Vector3(r.position.x / 1024.0, r.position.y / hgt, 0.0)
+		# 画面は自分で光る（日なたでも読める）。白黒液晶のエンジン操作盤だけは光を受ける
+		if it[1] == "engine":
+			m.roughness = 0.6
+			m.metallic_specular = 0.2
+		else:
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.92, 0.92, 0.92)
+		var size_m: Vector2 = it[2] * 0.001
+		var q := QuadMesh.new()
+		if it[1] in ["lxvario", "flarm"]:
+			size_m *= FACE_SCALE
+		q.size = size_m
+		var mi := _add(q, m, Vector3(0, 0, 0.0012 if it[1] in ["lxvario", "flarm"] else 0.0005), node)
+		if it[1] in ["lxvario", "flarm"]:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 0.5
+			mi.mesh = _disc(size_m.x * 0.5)
 
-	# ---- 計器盤（2D で描いて板に貼る）
-	viewport = SubViewport.new()
-	viewport.size = Vector2i(W, H)
-	viewport.transparent_bg = false
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	viewport.disable_3d = true
-	face2d = Panel2D.new()
-	face2d.kind = type
-	face2d.size = Vector2(W, H)
-	viewport.add_child(face2d)
-	add_child(viewport)
-	var face := Node3D.new()
-	face.position = panel_pos + Vector3(px, -float(L.get("panel_drop", 0.03)), 0.0)
-	face.rotation.x = -0.35
-	add_child(face)
-	var pm := StandardMaterial3D.new()
-	pm.albedo_texture = viewport.get_texture()
-	pm.roughness = 0.55
-	pm.emission_enabled = true
-	pm.emission_texture = viewport.get_texture()
-	pm.emission_energy_multiplier = 0.22
-	var quad := QuadMesh.new()
-	quad.size = Vector2(width, height)
-	_add(quad, pm, Vector3(0, 0, 0.001), face)
-	# 計器盤の箱（並列複座は両席にまたがる幅）
-	_add(_box(housing + 0.03, height + 0.03, 0.1), M.panel, Vector3(-px, 0, -0.052), face)
-	# グレアシールド（計器盤の上の庇）
-	var hood := _add(_cyl(0.05, 0.05, housing + 0.04, 20), M.dark, Vector3(-px, height / 2.0 + 0.012, -0.07), face)   # 計器の上端が隠れないよう three.js 版より少し上
-	hood.rotation.z = PI / 2.0
-	hood.scale = Vector3(0.6, 1.0, 2.0)
-	_add(_box(housing + 0.04, 0.01, 0.02), M.black, Vector3(-px, height / 2.0 + 0.004, 0.025), face)
-	# 方位磁石（グレアシールドの上、中央）
-	var compass := _add(_cyl(0.028, 0.03, 0.04, 16), M.black, Vector3(0, height / 2.0 + 0.045, -0.06), face)
-	compass.rotation.x = PI / 2.0
-	# 曳航索の離脱ノブ（黄）
-	if L.has("release"):
-		_add(_sphere(0.018), M.yellow, L.release)
 
-	# ---- キャノピーの縁（両側の白いゲルコート）と側面のポケット
-	var sill: Array = L.sill
-	var sx: float = sill[0]
-	var sy: float = sill[1]
-	var sz0: float = sill[2]
-	var sz1: float = sill[3]
-	for side in [-1.0, 1.0]:
-		_add(_box(0.03, 0.02, sz1 - sz0), M.gel, Vector3(side * sx, sy, (sz0 + sz1) / 2.0))
-		_add(_box(0.02, 0.14, (sz1 - sz0) * 0.6), M.dark, Vector3(side * (sx - 0.03), sy - 0.09, (sz0 + sz1) / 2.0 + 0.1))
+# 丸い画面用の円板（UV は外接する四角と同じ）
+func _disc(r: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.BACK)
+	var n := 40
+	for i in n:
+		var a0 := float(i) / n * TAU
+		var a1 := float(i + 1) / n * TAU
+		for p in [Vector2.ZERO, Vector2(cos(a1), sin(a1)), Vector2(cos(a0), sin(a0))]:
+			st.set_uv(Vector2(0.5 + p.x * 0.5, 0.5 - p.y * 0.5))
+			st.add_vertex(Vector3(p.x * r, p.y * r, 0))
+	return st.commit()
 
-	# ---- 操縦桿：付け根を中心に、ピッチで前後、ロールで左右に倒れる
-	stick = Node3D.new()
-	stick.position = L.stick
-	add_child(stick)
-	_add(_cyl(0.011, 0.014, 0.42, 10), M.metal, Vector3(0, 0.21, 0), stick)
-	_add(_capsule(0.02, 0.09), M.black, Vector3(0, 0.47, 0), stick)
-	_add(_box(0.012, 0.018, 0.01), M.red, Vector3(0, 0.5, -0.02), stick)
-	_add(_cyl(0.05, 0.06, 0.02, 14), M.black, Vector3(0, 0.01, 0), stick)
 
-	# ---- エアブレーキレバー（青）、トリム（緑）、スロットル（モーターグライダー）
-	brake = _lever(L.brake, M.blue, 0.16)
-	trim = _lever(L.trim, M.green, 0.1) if L.has("trim") else null
-	throttle = _lever(L.throttle, M.black, 0.12) if L.has("throttle") else null
+# ---------------- 腕とヨーストリング ----------------
+func _build_arm() -> void:
+	var suit := _mat(Color(0.045, 0.06, 0.10).linear_to_srgb(), 0.9)   # 内装の glb の suit と同じ色
+	var skin := _mat(Color8(0xd9, 0xb5, 0x9a), 0.7)
+	hand = _add(_sphere(1.0), skin, Vector3.ZERO)
+	hand.scale = Vector3(0.042, 0.05, 0.045)
+	var c := CylinderMesh.new()
+	c.top_radius = 0.042
+	c.bottom_radius = 0.034
+	c.height = 1.0
+	c.radial_segments = 14
+	arm = _add(c, suit, Vector3.ZERO)
 
-	# ---- 自分の脚（膝を立ててペダルへ）と右腕（操縦桿を握る）
-	var hip0: Vector3 = L.hip
-	var feet: float = L.feet
-	for side in [-1.0, 1.0]:
-		var hip := Vector3(hip0.x + side * 0.1, hip0.y, hip0.z)
-		var knee := Vector3(hip0.x + side * 0.13, hip0.y + 0.2, (hip0.z + feet) / 2.0 - 0.02)
-		var foot := Vector3(hip0.x + side * 0.13, hip0.y - 0.04, feet)
-		_limb(hip, knee, 0.065, M.suit)
-		_limb(knee, foot, 0.055, M.suit)
-		_add(_box(0.09, 0.1, 0.2), M.shoe, Vector3(foot.x, foot.y + 0.02, foot.z - 0.05))
-	shoulder = Vector3(hip0.x + 0.17, eye.y - 0.24, eye.z + 0.06)
-	hand = _add(_sphere(0.035), M.skin, Vector3.ZERO)
-	arm = _add(_cyl(0.04, 0.036, 1.0, 10), M.suit, Vector3.ZERO)
 
-	# ---- ヨーストリング：キャノピー前方の外側に貼った赤い毛糸
+func _build_yaw_string() -> void:
 	yaw = Node3D.new()
-	yaw.position = L.yaw
+	yaw.position = YAW_STRING[type]
 	add_child(yaw)
 	var red := StandardMaterial3D.new()
 	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	red.albedo_color = Color8(0xd8, 0x34, 0x2a)
-	_add(_box(0.004, 0.0012, 0.1), red, Vector3(0, 0, 0.055), yaw)
+	var b := BoxMesh.new()
+	b.size = Vector3(0.004, 0.0012, 0.1)
+	_add(b, red, Vector3(0, 0, 0.055), yaw)
 	var tape := StandardMaterial3D.new()
 	tape.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tape.albedo_color = Color8(0xbf, 0xbf, 0xb8)
-	_add(_box(0.012, 0.002, 0.012), tape, Vector3(0, -0.001, 0), yaw)
-
-
-func _lever(pos: Vector3, m: Material, length: float) -> Node3D:
-	var pv := Node3D.new()
-	pv.position = pos
-	add_child(pv)
-	_add(_cyl(0.006, 0.006, length, 6), _mats.metal, Vector3(0, length / 2.0, 0), pv)
-	_add(_sphere(0.02), m, Vector3(0, length, 0), pv)
-	return pv
-
-
-func _limb(a: Vector3, b: Vector3, r: float, m: Material) -> void:
-	var o := _add(_capsule(r, maxf(0.01, a.distance_to(b) - 2.0 * r)), m, (a + b) * 0.5)
-	o.basis = _basis_y_to((b - a).normalized())
+	var t := BoxMesh.new()
+	t.size = Vector3(0.012, 0.002, 0.012)
+	_add(t, tape, Vector3(0, -0.001, 0), yaw)
 
 
 # Y 軸を dir に向ける回転
@@ -220,33 +419,102 @@ static func _basis_y_to(dir: Vector3) -> Basis:
 	return Basis(axis.normalized(), Vector3.UP.angle_to(dir))
 
 
-# 毎フレーム：操縦桿・レバー・腕・ヨーストリング。0.1 秒ごとに計器を描き直す
+func _lag(key: String, v: float, tau: float, dt: float) -> float:
+	if not _smooth.has(key) or dt <= 0.0:
+		_smooth[key] = v
+	else:
+		_smooth[key] += (v - _smooth[key]) * minf(1.0, dt / tau)
+	return _smooth[key]
+
+
+# ---------------- 毎フレーム ----------------
 func animate(s: FlightModel.State, dt: float, alt: float) -> void:
-	if not visible:
+	if not visible or hand == null:
 		return
-	stick.rotation = Vector3(s.elevator * 0.22, 0.0, -s.aileron * 0.25)
-	var grip := stick.position + Basis.from_euler(stick.rotation) * Vector3(0, 0.46, 0)
-	hand.position = grip
-	var d := grip - shoulder
-	arm.basis = _basis_y_to(d.normalized()) * Basis.from_scale(Vector3(1.0, d.length(), 1.0))
-	arm.position = shoulder + d * 0.5
-	brake.rotation.x = s.brake * 0.9
-	if trim:
-		trim.rotation.x = (s.trim - s.a.trim) * 0.04
-	if throttle:
-		throttle.rotation.x = -s.throttle * 0.9 + 0.45
+	for st in sticks:
+		st.rotation = Vector3(s.elevator * 0.22, 0.0, -s.aileron * 0.25)
+	for p in pedals_l:
+		p.rotation.x = s.rudder * 0.22
+	for p in pedals_r:
+		p.rotation.x = -s.rudder * 0.22
+	if nodes.has("brake_lever"):
+		nodes.brake_lever.rotation.x = s.brake * 0.6
+	if nodes.has("trim_lever"):
+		nodes.trim_lever.rotation.x = clampf((s.trim - s.a.trim) * 0.03, -0.4, 0.4)
+	if nodes.has("throttle"):
+		nodes.throttle.rotation.x = -s.throttle * 0.8 + 0.4
+	# 右腕：肩からグリップへ
+	if nodes.has("grip_R") and nodes.has("shoulder_R"):
+		var grip := to_local((nodes.grip_R as Node3D).global_position)
+		var sh := to_local((nodes.shoulder_R as Node3D).global_position)
+		hand.position = grip + Vector3(0.012, 0.0, 0.008)
+		var d := grip - sh
+		arm.basis = _basis_y_to(d.normalized()) * Basis.from_scale(Vector3(1.0, maxf(0.05, d.length() - 0.03), 1.0))
+		arm.position = sh + d * 0.5 - d.normalized() * 0.015
 	# ヨーストリング：横滑りすると尾は風下側へ流れる。低速ではキャノピーに張り付いたまま少しよれる
 	yaw.rotation.y = s.beta * 5.0 + (0.0 if s.on_ground else sin(s.time * 13.0) * 0.04 + sin(s.time * 31.0) * 0.015)
 	if s.airspeed < 8.0:
 		yaw.rotation.y = 0.5 * sin(s.time * 0.7 + 1.0) * (1.0 - s.airspeed / 8.0)
-	face2d.avg += (s.te - face2d.avg) * minf(1.0, dt / 20.0)
-	_timer += dt
-	if _timer >= 0.1:
-		_timer = 0.0
-		face2d.s = s
-		face2d.alt = alt
-		face2d.queue_redraw()
-		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_update_engine(s, dt)
+	_update_dials(s, dt, alt)
+	if screens:
+		screens.avg += (s.te - screens.avg) * minf(1.0, dt / 20.0)
+		_timer += dt
+		if _timer >= 0.1 or dt <= 0.0:
+			_timer = 0.0
+			screens.s = s
+			screens.alt = alt
+			screens.queue_redraw()
+			screens_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+# エンジンの油温・シリンダー温度（エンジンをかけると数分で暖まる）
+func _update_engine(s: FlightModel.State, dt: float) -> void:
+	var oil_t := 92.0 + 10.0 * s.throttle if s.engine_on else 15.0
+	var cht_t := 95.0 + 20.0 * s.throttle if s.engine_on else 15.0
+	_oil += (oil_t - _oil) * minf(1.0, dt / 120.0)
+	_cht += (cht_t - _cht) * minf(1.0, dt / 60.0)
+
+
+func _update_dials(s: FlightModel.State, dt: float, alt: float) -> void:
+	if dt > 0.0:
+		var dh := wrapf(s.heading - _prev_heading, -PI, PI)
+		_turn += (rad_to_deg(dh) / dt - _turn) * minf(1.0, dt / 0.4)
+	_prev_heading = s.heading
+	for dial in dials:
+		var n: Array = dial.needles
+		match dial.kind:
+			"asi":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("asi", _lag("asi", s.ias * 3.6, 0.12, dt)))
+			"alt":
+				var a := _lag("alt", alt, 0.15, dt)
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("alt", a))
+				n[1].rotation.z = -deg_to_rad(a / 10000.0 * 360.0)
+			"vario":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("vario", _lag("vario", s.te, 0.6, dt)))
+			"rpm":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("rpm", _lag("rpm", s.rpm, 0.2, dt)))
+			"map":
+				var mp := lerpf(12.0, 28.0, s.throttle) if s.engine_on else 29.9 - s.y * 0.0011
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("map", _lag("map", mp, 0.3, dt)))
+			"oilt":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("oilt", _oil))
+			"cht":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("cht", _cht))
+			"fuel":
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("fuel", 0.72))
+			"slip":
+				n[0].rotation.z = -deg_to_rad(clampf(_turn / 3.0 * 20.0, -30.0, 30.0))
+				var phi := clampf(_lag("ball", -s.beta * 4.0, 0.25, dt), -0.28, 0.28)
+				var d: float = dial.d
+				dial.ball.position = Vector3(sin(phi) * d * 0.68, d * 0.423 - cos(phi) * d * 0.68, 0.0025)
+	if compass_card:
+		# カードは揺れて遅れて追いつく（液体の中で振れる）
+		if dt > 0.0:
+			var target := wrapf(s.bank * 0.15, -PI, PI)
+			_compass_v += ((target - _compass_swing) * 30.0 - _compass_v * 6.0) * dt
+			_compass_swing += _compass_v * dt
+		compass_card.rotation.y = s.heading + _compass_swing
 
 
 # 頭の揺れ：荷重で沈み、失速のバフェットと地上滑走で震える（機体座標の位置ずれ [m]）
