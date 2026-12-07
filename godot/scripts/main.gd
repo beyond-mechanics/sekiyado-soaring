@@ -232,6 +232,20 @@ func _apply_golden() -> void:
 	if terrain:
 		for m in terrain.materials:
 			m.set_shader_parameter("sun_low", low)
+	# 水面に映す空の色と太陽（川・遠くの湖や海）
+	var sd := sun.global_transform.basis.z.normalized()
+	var t := 1.0 - low
+	var top := Color(0.30, 0.26, 0.34).lerp(Color(0.07, 0.20, 0.52), t)
+	var hz := env.fog_light_color * 1.05
+	var sc := Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun.light_energy
+	var mats: Array = terrain.materials.duplicate() if terrain else []
+	if scenery and scenery.water_material:
+		mats.append(scenery.water_material)
+	for m in mats:
+		m.set_shader_parameter("sun_dir", sd)
+		m.set_shader_parameter("sun_col", sc)
+		m.set_shader_parameter("sky_top", Vector3(top.r, top.g, top.b))
+		m.set_shader_parameter("sky_horizon", Vector3(hz.r, hz.g, hz.b))
 
 
 func _build_props() -> void:
@@ -906,7 +920,7 @@ func _apply_quality() -> void:
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.6
 	env.ssil_enabled = fp
-	env.glow_enabled = fp
+	env.glow_enabled = fp or q >= 2   # 水面のきらめき・太陽のにじみ（Compatibility でも画質「高」以上）
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.05
 	env.volumetric_fog_enabled = fp

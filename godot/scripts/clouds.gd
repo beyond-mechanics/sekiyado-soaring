@@ -56,6 +56,7 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 	mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
+	mm.use_colors = true   # 色の欄に「雲全体の中心までのずれと半径」を入れて、雲全体を 1 つの塊として陰を付ける
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
 	mm.mesh = quad
@@ -124,6 +125,9 @@ func update(time: float, dt: float) -> void:
 		var s: float = p.s * (0.45 + 0.55 * g) if g > 0.02 else 0.0
 		mm.set_instance_transform(k, Transform3D(Basis.IDENTITY, Vector3(x, p.y - (1.0 - g) * 80.0 * p.hr, z)))
 		mm.set_instance_custom_data(k, Color(s, s * 0.8, p.rot, p.hr))
+		var cy: float = p.y - p.hr * c.tall + c.tall * 0.4
+		var cr: float = maxf(c.size * 0.6, c.tall * 0.7) * (0.45 + 0.55 * g)
+		mm.set_instance_color(k, Color(c.x + c.get("ox", 0.0) - x, cy - (p.y - (1.0 - g) * 80.0 * p.hr), c.z + c.get("oz", 0.0) - z, cr))
 	_update_shadow()
 
 
