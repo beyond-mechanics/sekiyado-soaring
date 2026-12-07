@@ -16,6 +16,9 @@ uniform vec3 c80 = vec3(0.0481, 0.0615, 0.0846);  // 水面
 uniform vec3 c90 = vec3(0.1385, 0.1385, 0.0975);  // 湿地
 
 varying vec3 world_pos;
+// 最遠景（土地被覆の外側、±400 km）：標高から色を決める（海・平地・山の森・高い山の雪）
+uniform float outer_on = 0.0;
+uniform float snow_line = 2300.0;
 // 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
 uniform sampler2D cloud_shadow : filter_linear, repeat_disable;
 uniform vec3 cloud_rect = vec3(-30000.0, -30000.0, 0.0);   // x, z の左上と 1/幅
@@ -86,6 +89,19 @@ void fragment() {
 	} else {
 		vec2 sz = vec2(textureSize(lc_far, 0));
 		col = lc_color(lc_far, (p + lc_half.y) / (2.0 * lc_half.y), p, 2.0 * lc_half.y / sz.x);
+	}
+	if (outer_on > 0.5) {
+		float edge = lc_half.y - max(abs(p.x), abs(p.y));
+		if (edge < 8000.0) {
+			// 地球の丸みで下げた分を戻して海抜に
+			float elev = world_pos.y + dot(p, p) / (2.0 * 6371000.0);
+			float n = vnoise(p / 6000.0) * 0.6 + vnoise(p / 1700.0) * 0.4;
+			vec3 land = mix(c40, mix(c50, c40, 0.6), smoothstep(0.55, 0.75, n));
+			land = mix(land, mix(c10, c30, 0.25 * n), smoothstep(60.0, 450.0, elev + (n - 0.5) * 300.0));
+			land = mix(land, vec3(0.50, 0.52, 0.56), smoothstep(snow_line - 250.0, snow_line + 250.0, elev + (n - 0.5) * 500.0));
+			vec3 oc = mix(land, c80, 1.0 - smoothstep(1.0, 6.0, elev));
+			col = mix(oc, col, smoothstep(0.0, 8000.0, edge));
+		}
 	}
 	// 畑や家並みの細かなまだら（遠くほど目立たない）
 	col *= 0.88 + 0.24 * vnoise(p / 90.0) * (1.0 - smoothstep(4000.0, 20000.0, length(CAMERA_POSITION_WORLD - world_pos)));

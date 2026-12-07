@@ -10,7 +10,7 @@
 | 場所 | 中身 |
 | --- | --- |
 | `core/` | 飛行コア（大気・飛行モデル・航空機曳航・ウインチ曳航）。`src/sim/*.js` の 1 対 1 移植（GDScript） |
-| `scripts/terrain.gd` | 地形。高さの補間は `src/world/terrain.js` と同じ式（滑走路周辺 DEM5＋8 km 四方＋約 300 km 四方の遠景、地球の丸み付き） |
+| `scripts/terrain.gd` | 地形。高さの補間は `src/world/terrain.js` と同じ式（滑走路周辺 DEM5＋8 km 四方＋約 300 km 四方の遠景＋約 800 km 四方の最遠景、地球の丸み付き） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
@@ -62,6 +62,14 @@ JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与
 | Backspace | やり直し |
 
 ゲームパッド・ジョイスティックの左スティックでも操縦できます。
+
+## 同梱の航空写真と遠くの地形
+
+- 滑走路周辺（約 2×3 km）約 0.5 m/画素、8 km 四方 約 1.9 m/画素、遠景の 50 km 四方 約 16 m/画素の航空写真を同梱しています
+  （国土地理院 地理院タイルを加工。`tools/fetch_gsi_near.py`・`tools/fetch_gsi_mid.py` を GitHub Actions の `fetch-gsi-near.yml`・`fetch-gsi-mid.yml` で実行して取得）。
+- 地形は約 300 km 四方の遠景の外側に、約 800 km 四方の最遠景（`data/outer_dem.bin`、約 1.6 km 間隔）があります。
+  日本アルプス・八ヶ岳・会津の山々・太平洋の海岸線まで地平線に見えます。色は標高から（海・平地・山の森・2300 m より上の雪）。
+  `python3 tools/build_outer_dem.py` で作り直せます（Mapzen/AWS Terrain Tiles、遠景と同じ出典）。
 
 ## 高解像度の航空写真と標高
 
