@@ -13,6 +13,9 @@ uniform vec3 deep_color = vec3(0.016, 0.034, 0.036);          // 線形
 uniform vec3 sky_top = vec3(0.06, 0.18, 0.5);
 uniform vec3 sky_horizon = vec3(0.45, 0.55, 0.66);
 uniform vec2 flow = vec2(0.0, 0.02);                          // 水の流れ（m/s 程度）
+// 太陽のきらめき（main.gd の _set_sun から。sun_col は太陽光の色×強さ）
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_col = vec3(1.0);
 
 varying vec3 wpos;
 
@@ -37,7 +40,10 @@ void fragment() {
 	float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
 	vec3 sky = mix(sky_horizon, sky_top, pow(clamp(r.y, 0.0, 1.0), 0.5));
 	ALBEDO = deep_color;
-	EMISSION = sky * fres * 0.9;
+	// 太陽の映り込み：波の向きで細かくきらめく鋭い光と、その周りのにじみ
+	float rs = max(dot(r, sun_dir), 0.0);
+	vec3 glint = sun_col * (pow(rs, 900.0) * 14.0 + pow(rs, 60.0) * 0.35) * (0.3 + 0.7 * fres);
+	EMISSION = sky * fres * 0.9 + glint;
 	ROUGHNESS = 0.06;
 	METALLIC = 0.0;
 	SPECULAR = 0.5;

@@ -12,6 +12,11 @@ uniform vec3 haze = vec3(0.72, 0.79, 0.87);   // 霞の色
 varying float hr;
 varying vec3 to_cam;
 varying vec3 center;
+varying float py;   // 板の中心からの高さ [m]（画素ごとの高さで陰を付け、板ごとの段差をなくす）
+varying float psz;
+varying vec3 wpix;     // 板の上の画素の位置
+varying vec4 cloud;    // 雲全体の中心（世界座標）と半径
+varying float cbase;   // 雲底の高さ [m]
 
 void vertex() {
 	vec2 sz = INSTANCE_CUSTOM.xy;
@@ -22,6 +27,12 @@ void vertex() {
 	center = MODEL_MATRIX[3].xyz;
 	vec3 right = INV_VIEW_MATRIX[0].xyz, up = INV_VIEW_MATRIX[1].xyz;
 	vec3 world = center + right * v.x + up * v.y;
+	py = world.y - center.y;
+	psz = sz.y;
+	wpix = world;
+	cloud = vec4(center + COLOR.xyz, max(COLOR.w, 1.0));
+	cbase = cloud.y;
+	cloud.y += cloud.w * 0.45;   // 陰の基準は雲底より少し上（雲の塊の中心）
 	to_cam = normalize(CAMERA_POSITION_WORLD - center);
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
 }
@@ -30,15 +41,37 @@ void fragment() {
 	vec4 t = texture(puff, UV);
 	if (t.a < 0.01) { discard; }
 	float sunUp = clamp(sun_dir.y, 0.05, 1.0);
-	// 上ほど明るく、下は灰色（雲底の影）。細かな濃淡（t.r）で立体感
-	float lit = mix(0.8, 1.0, smoothstep(0.0, 0.8, hr)) * (0.9 + 0.1 * t.r);
-	// 逆光（太陽の方を見ている）では薄い縁が明るくなる
-	float back = pow(max(0.0, dot(-to_cam, sun_dir)), 6.0) * (1.0 - t.g) * 0.6;
-	vec3 col = (vec3(0.98, 0.98, 1.0) * lit * (0.75 + 0.25 * sunUp) + vec3(1.0, 0.95, 0.85) * back) * sun_tint;
-	col = mix(col, haze * 1.05, 0.15);
+	// 雲全体を 1 つの塊とみなした法線：画素（綿の球の表面まで手前に出す）と雲の中心を結ぶ向き。
+	// 綿ひとつひとつに陰を付けると水玉模様になるので、雲全体で日の当たる側・影の側を分ける
+	vec2 q = UV * 2.0 - 1.0;
+	float bulge = sqrt(max(0.0, 1.0 - min(dot(q, q), 1.0)));
+	vec3 ps = wpix + to_cam * (bulge - 0.5) * psz * 0.15;
+	vec3 d = (ps - cloud.xyz) / cloud.w;
+	d.y *= 1.5;   // 雲底は平ら、上は丸く
+	vec3 n = normalize(d + vec3(0.0, 0.15, 0.0));
+	float ndl = dot(n, sun_dir);
+	float wrap = clamp(ndl * 0.5 + 0.55, 0.0, 1.0);
+	// 高さ：板ごとの高さに画素の高さを足す（下ほど影になる雲底）
+	float h = clamp(hr + py / (psz * 3.0), 0.0, 1.0);
+	float base_shade = mix(0.74, 1.0, smoothstep(0.0, 0.55, h));
+	vec3 lit_col = vec3(1.0, 0.99, 0.97) * (0.55 + 0.45 * wrap);
+	vec3 shade_col = vec3(0.70, 0.75, 0.85);   // 空の青を映した影
+	vec3 col = mix(shade_col, lit_col, wrap) * base_shade * (0.92 + 0.08 * t.r);
+	col *= (0.78 + 0.22 * sunUp);
+	// 逆光：薄い縁が太陽の色で輝く（シルバーライニング）
+	// 太陽の方を見ると雲全体が前方散乱で明るく、薄い縁ほど強く光る
+	float back = pow(max(0.0, dot(-to_cam, sun_dir)), 4.0);
+	col = mix(col, max(col, vec3(0.86, 0.84, 0.82)), back * 0.6);
+	vec3 dl = (wpix - cloud.xyz) / cloud.w;
+	float edge = length(dl - dot(dl, to_cam) * to_cam);   // 雲全体の輪郭からの近さ（1 で縁）
+	col += vec3(1.0, 0.93, 0.80) * back * smoothstep(0.55, 1.15, edge) * 0.8;
+	col *= sun_tint;
+	col = mix(col, haze * 1.05, 0.12);
 	// 遠くの雲は空の色に溶ける
 	float dist = length(CAMERA_POSITION_WORLD - center);
 	col = mix(col, haze, smoothstep(8000.0, 50000.0, dist) * 0.7);
 	ALBEDO = col * bright;
-	ALPHA = t.a * 0.92;
+	// 雲底は平ら：雲底より下の部分は消す（横から見ると底がまっすぐ）
+	float flat_base = smoothstep(cbase - 12.0, cbase + 30.0, wpix.y);
+	ALPHA = t.a * 0.92 * flat_base;
 }

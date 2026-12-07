@@ -43,19 +43,24 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 		var ang := _rnd() * TAU
 		var d := 5000.0 + _rnd() * 45000.0
 		centers.append({"x": cos(ang) * d, "z": sin(ang) * d, "size": 400.0 + _rnd() * 900.0, "tall": 200.0 + _rnd() * 600.0, "t": null, "grow": 1.0})
-	var per: int = [14, 24, 34, 46][quality]
+	var per: int = [16, 30, 40, 54][quality]
 	for c in centers:
 		var g0: float = height.call(c.x, c.z) + base
+		# 積雲らしい形：底は雲底の高さで平ら（シェーダーで切る）、上はドーム状（中心ほど高く盛り上がる）。
+		# 綿のかたまりは小さめ・多めにして、玉が積み重なったように見えないようにする
+		var R: float = c.size * 0.55
 		for i in per:
 			var ang := _rnd() * TAU
-			var r: float = sqrt(_rnd()) * c.size * 0.55
-			var hr := pow(_rnd(), 1.4)
-			var shrink := 1.0 - hr * 0.55
-			var s: float = (c.size * 0.45 + _rnd() * c.size * 0.3) * (0.7 + shrink * 0.4)
-			puffs.append({"c": c, "dx": cos(ang) * r * shrink, "dz": sin(ang) * r * shrink, "y": g0 + hr * c.tall + c.size * 0.18, "s": s, "hr": hr, "rot": _rnd() * TAU})
+			var rn := sqrt(_rnd())
+			var r: float = rn * R
+			var dome := sqrt(maxf(0.0, 1.0 - rn * rn * 0.9))
+			var hr: float = pow(_rnd(), 1.25) * dome
+			var s: float = c.size * (0.44 + _rnd() * 0.2) * (1.0 - 0.3 * hr)
+			puffs.append({"c": c, "dx": cos(ang) * r, "dz": sin(ang) * r, "y": g0 + hr * c.tall + s * 0.22, "s": s, "hr": hr, "rot": _rnd() * TAU, "b": g0})
 	mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
+	mm.use_colors = true   # 色の欄に「雲全体の中心までのずれと半径」を入れて、雲全体を 1 つの塊として陰を付ける
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
 	mm.mesh = quad
@@ -124,6 +129,9 @@ func update(time: float, dt: float) -> void:
 		var s: float = p.s * (0.45 + 0.55 * g) if g > 0.02 else 0.0
 		mm.set_instance_transform(k, Transform3D(Basis.IDENTITY, Vector3(x, p.y - (1.0 - g) * 80.0 * p.hr, z)))
 		mm.set_instance_custom_data(k, Color(s, s * 0.8, p.rot, p.hr))
+		# 色の欄：雲底の中心（板の中心からのずれ）と雲全体の半径。シェーダーで陰の向きと平らな雲底に使う
+		var cr: float = maxf(c.size * 0.6, c.tall * 0.7) * (0.45 + 0.55 * g)
+		mm.set_instance_color(k, Color(c.x + c.get("ox", 0.0) - x, float(p.b) - (p.y - (1.0 - g) * 80.0 * p.hr), c.z + c.get("oz", 0.0) - z, cr))
 	_update_shadow()
 
 
@@ -175,7 +183,7 @@ func _puff_texture() -> ImageTexture:
 			var n := nz.get_noise_2d(x, y) * 0.5 + 0.5
 			var radial := maxf(0.0, 1.0 - r * (0.95 + (0.5 - n) * 0.35))
 			var rim := smoothstep(0.0, 0.2, 1.0 - r)
-			var alpha := pow(minf(1.0, radial * 1.45), 1.65) * rim
+			var alpha := pow(minf(1.0, radial * 1.7), 1.35) * rim
 			img.set_pixel(x, y, Color(n, radial, 0.0, alpha))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)

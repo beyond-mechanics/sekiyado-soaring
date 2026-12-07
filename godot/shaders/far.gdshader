@@ -18,6 +18,11 @@ uniform vec3 c90 = vec3(0.1385, 0.1385, 0.0975);  // 湿地
 varying vec3 world_pos;
 // 最遠景（土地被覆の外側、±400 km）：標高から色を決める（海・平地・山の森・高い山の雪）
 uniform float outer_on = 0.0;
+// 遠くの水面（霞ヶ浦・東京湾・太平洋・川）：空を映し、太陽の方向はきらめく
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_col = vec3(1.0);
+uniform vec3 sky_top = vec3(0.06, 0.18, 0.5);
+uniform vec3 sky_horizon = vec3(0.45, 0.55, 0.66);
 uniform float snow_line = 2300.0;
 // 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
 uniform sampler2D cloud_shadow : filter_linear, repeat_disable;
@@ -66,6 +71,20 @@ float vnoise(vec2 p) {
 }
 
 // 分類の格子がそのまま四角く見えないよう、隣り合う 4 マスの色をなめらかに混ぜ、境目を雑音でゆがめる
+// 水域（分類 80）の割合を、隣り合う 4 マスでなめらかに
+float lc_water(sampler2D t, vec2 uv) {
+	vec2 sz = vec2(textureSize(t, 0));
+	vec2 f = uv * sz - 0.5;
+	vec2 i = floor(f);
+	vec2 w = smoothstep(0.2, 0.8, fract(f));
+	ivec2 mx = ivec2(sz) - 1;
+	float a = float(int(round(texelFetch(t, clamp(ivec2(i), ivec2(0), mx), 0).r * 255.0)) == 80);
+	float b = float(int(round(texelFetch(t, clamp(ivec2(i) + ivec2(1, 0), ivec2(0), mx), 0).r * 255.0)) == 80);
+	float c = float(int(round(texelFetch(t, clamp(ivec2(i) + ivec2(0, 1), ivec2(0), mx), 0).r * 255.0)) == 80);
+	float d = float(int(round(texelFetch(t, clamp(ivec2(i) + ivec2(1, 1), ivec2(0), mx), 0).r * 255.0)) == 80);
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
 vec3 lc_color(sampler2D t, vec2 uv, vec2 p, float cell) {
 	vec2 sz = vec2(textureSize(t, 0));
 	vec2 warp = vec2(vnoise(p / (cell * 1.7)), vnoise(p / (cell * 1.7) + 17.3)) - 0.5;
@@ -106,6 +125,8 @@ void fragment() {
 	// 畑や家並みの細かなまだら（遠くほど目立たない）
 	col *= 0.88 + 0.24 * vnoise(p / 90.0) * (1.0 - smoothstep(4000.0, 20000.0, length(CAMERA_POSITION_WORLD - world_pos)));
 	col *= grade;
+	// 冬の写真・分類色の赤紫がかった色みを、近くの写真に合わせて少し緑寄りに
+	col *= vec3(0.96, 1.03, 0.86);
 	if (mid_on > 0.5) {
 		vec2 uv = (p - mid_rect.xy) * mid_rect.z;
 		vec2 e = min(uv, 1.0 - uv);
@@ -116,6 +137,27 @@ void fragment() {
 			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 			col = mix(col, c * mid_gain, f);
 		}
+	}
+	// 水面：分類が水域の所（最遠景では海抜 0 m の所）に空の映り込みと太陽のきらめき
+	float wf;
+	if (abs(p.x) < lc_half.x && abs(p.y) < lc_half.x) {
+		wf = lc_water(lc_mid, (p + lc_half.x) / (2.0 * lc_half.x));
+	} else {
+		wf = lc_water(lc_far, (p + lc_half.y) / (2.0 * lc_half.y));
+	}
+	if (outer_on > 0.5 && lc_half.y - max(abs(p.x), abs(p.y)) < 0.0) {
+		wf = 1.0 - smoothstep(1.0, 6.0, world_pos.y + dot(p, p) / (2.0 * 6371000.0));
+	}
+	if (wf > 0.01) {
+		vec3 v = normalize(CAMERA_POSITION_WORLD - world_pos);
+		vec2 wn2 = (vec2(vnoise(p / 37.0 + TIME * 0.05), vnoise(p / 37.0 + 9.1 - TIME * 0.04)) - 0.5) * 0.06;
+		vec3 wn = normalize(vec3(wn2.x, 1.0, wn2.y));
+		vec3 r = reflect(-v, wn);
+		float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(wn, v), 0.0, 1.0), 5.0);
+		vec3 sky = mix(sky_horizon, sky_top, pow(clamp(r.y, 0.0, 1.0), 0.5));
+		float rs = max(dot(r, sun_dir), 0.0);
+		vec3 wc = col * (1.0 - fres) * 0.6 + sky * fres + sun_col * (pow(rs, 300.0) * 6.0 + pow(rs, 25.0) * 0.25);
+		col = mix(col, wc, wf);
 	}
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = col * (1.0 - 0.38 * cs);

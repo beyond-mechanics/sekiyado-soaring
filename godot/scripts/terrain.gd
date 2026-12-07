@@ -210,7 +210,7 @@ func build(quality: int) -> void:
 	add_child(_grid_mesh("広域地形", wxmin, wzmin, wsize, wsize, wseg, wseg, photo_mat.call("terrain_wide.jpg"), Rect2(dxmin, dzmin, dwidth, ddepth)))
 	# 遠景（300 km 四方、8 km 四方はくり抜く）
 	if far_n > 0:
-		var step := 3 if quality == 0 else 2
+		var step := 3 if quality == 0 else (2 if quality == 1 else 1)   # 画質「高」以上は約 390 m 間隔（筑波山などの形がなめらかに）
 		var segs := far_n / step
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/far.gdshader")

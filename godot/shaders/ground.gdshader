@@ -85,6 +85,8 @@ void fragment() {
 	} else {
 		c *= 1.0 + (g - 0.5) * 2.0 * grain_strength * fade;
 	}
+	// 遠くの写真（冬の家並み）の赤紫がかった色みを遠景と同じように少し緑寄りに
+	c *= mix(vec3(1.0), vec3(0.96, 1.03, 0.88), smoothstep(800.0, 4000.0, dist));
 	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 	c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 	if (relief > 0.0) {
