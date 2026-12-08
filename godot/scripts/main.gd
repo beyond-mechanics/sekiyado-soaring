@@ -35,7 +35,10 @@ var camera: Camera3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
 var sky_mat: ShaderMaterial
+var sun_rays: SunRays
 var _sun_low := 0.0
+var _twilight := 0.0   # 日没後の暗さ（0＝昼〜日没、1＝薄明の終わり）
+var _base_exposure := 0.8
 var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var mini_map: MiniMap
@@ -117,6 +120,9 @@ func _ready() -> void:
 	add_child(camera)
 	camera.make_current()
 
+	sun_rays = SunRays.new()
+	sun_rays.name = "SunRays"
+	add_child(sun_rays)
 	_build_ui()
 	if shot_args.has("hires-test"):
 		# 試験用：高解像度写真の取得だけ行って終わる（--hires-base=テスト用サーバー）
@@ -197,16 +203,36 @@ func _set_sun(hour: float) -> void:
 	var t := clampf(elev / 0.6, 0.0, 1.0)
 	sun.light_color = Color(1.0, 0.62 + 0.36 * t, 0.38 + 0.55 * t)
 	sun.light_energy = 0.35 + 0.95 * pow(clampf(elev / 0.9, 0.0, 1.0), 0.6)
+	# 日没後（本当の高度が負）：直射は赤く弱まり、空からの光（薄明）だけが残る。高度 -10° でほぼ夜
+	var true_el := sp.x
+	_twilight = 1.0 - smoothstep(-0.17, 0.0, true_el)
+	var dusk := smoothstep(-0.08, 0.0, true_el)
+	sun.light_energy *= dusk
+	sun.light_color = sun.light_color.lerp(Color(1.0, 0.45, 0.30), 1.0 - smoothstep(0.0, 0.08, true_el))
 	if sky_mat:
 		sky_mat.set_shader_parameter("rayleigh", 2.6 if elev < 0.25 else 2.0)
+		var dt := Vector3(sin(az) * cos(true_el), sin(true_el), -cos(az) * cos(true_el))
+		sky_mat.set_shader_parameter("sun_true", dt)
+		sky_mat.set_shader_parameter("use_sun_true", 1.0)
+		var gc := Color(0.30, 0.31, 0.29).lerp(Color(0.10, 0.10, 0.14), _twilight)
+		sky_mat.set_shader_parameter("ground_color", Vector3(gc.r, gc.g, gc.b))
 	# 霞の色：地平線付近の空の色に合わせる（低い太陽では暖色を混ぜる）
 	var env := world_env.environment
 	var low := 1.0 - smoothstep(0.05, 0.4, elev)
 	env.fog_light_color = Color(0.70, 0.77, 0.85).lerp(Color(0.86, 0.72, 0.58), low * 0.6) * (0.55 + 0.45 * t)
-	env.ambient_light_energy = 0.45 + 0.3 * t
+	# 薄明：霞は青紫に暗く。環境光は空から多めに取る（夕焼けの空の色が地面に乗る）
+	env.fog_light_color = env.fog_light_color.lerp(Color(0.22, 0.22, 0.32), _twilight * 0.85)
+	env.ambient_light_energy = 0.45 + 0.3 * t + 0.25 * low * (1.0 - _twilight) + 0.35 * _twilight * (1.0 - 0.7 * smoothstep(0.5, 1.0, _twilight))
+	env.ambient_light_sky_contribution = clampf(0.45 + 0.3 * low - 0.45 * _twilight, 0.2, 1.0)
+	env.ambient_light_color = Color(0.78, 0.76, 0.72).lerp(Color(0.50, 0.50, 0.66), _twilight)
 	# 板の雲も太陽の色で照らす（昼は白、夕方は暖色で少し暗く）
 	# 昼はほぼ白（空より明るく）、太陽が低いほど太陽光の暖色に寄せて少し暗く
 	_cloud_light = Vector3(1.0, 0.98, 0.96).lerp(Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b), 1.0 - 0.85 * t) * lerpf(0.82, 1.12, t)
+	# 日没後：雲（高さ 1〜2 km）は太陽が約 2° 沈むまで下から赤く照らされ、その後は青灰色の影に沈む
+	var lit := smoothstep(-0.06, -0.018, true_el)
+	var afterglow := Vector3(1.0, 0.55, 0.45) * 0.9
+	var lit_col := _cloud_light.lerp(afterglow, 1.0 - smoothstep(-0.02, 0.03, true_el))
+	_cloud_light = Vector3(0.30, 0.29, 0.40).lerp(lit_col, lit)
 	_sun_low = low
 	_apply_golden()
 
@@ -219,6 +245,9 @@ func _apply_golden() -> void:
 	var fp := RenderingServer.get_current_rendering_method() == "forward_plus"
 	var low := _sun_low
 	env.fog_sun_scatter = 0.15 + 0.45 * low
+	# 目の慣れ（露出）：低い太陽・薄明では少し明るく撮る（夕方の空撮写真のように地面が黒くつぶれない）
+	# Forward+ はグローと SSIL で夕方の空が白っぽく飛びやすいので、持ち上げは控えめに
+	env.tonemap_exposure = _base_exposure * (1.0 + (0.12 if fp else 0.35) * low + 0.9 * _twilight)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.0 + 0.10 * low
 	env.adjustment_saturation = 1.0 + 0.12 * low
@@ -620,6 +649,8 @@ func _process(dt: float) -> void:
 		for p in tow_model.props:
 			p.rotate_object_local(Vector3.BACK, dt * 50.0)
 	_draw_lines(plane)
+	if sun_rays:
+		sun_rays.update(camera, sun.global_transform.basis.z.normalized(), sun.light_color, _sun_low, _twilight, dt)
 	clouds.update(s.time, dt)
 	_update_guide(dt)
 	_update_hud()
@@ -912,7 +943,7 @@ func _apply_quality() -> void:
 	var env := world_env.environment
 	# Forward+ だけの効果：遮蔽（SSAO）、間接光（SSIL）、まぶしさのにじみ（グロー）、空気遠近（ボリュームフォグ）
 	# Electron 版（露出 0.42〜0.54）より地面が明るく白っぽく見えていたので露出を下げる。Compatibility はさらに明るく出るので強めに
-	env.tonemap_exposure = 0.88 if fp else 0.8
+	_base_exposure = 0.88 if fp else 0.8
 	for m in terrain.materials:
 		m.set_shader_parameter("photo_grade", Vector3(1.08, 1.0, 1.0) if fp else Vector3(1.1, 0.72, 0.95))
 		m.set_shader_parameter("grade", 1.6 if fp else 1.2)   # 遠景（土地被覆の色）を近くの写真の明るさにそろえる
@@ -933,7 +964,13 @@ func _apply_quality() -> void:
 	sun.shadow_enabled = q > 0
 	for m in terrain.materials:
 		m.set_shader_parameter("sharpen", 0.0 if q == 0 else (0.6 if q == 1 else 0.9))
+		if shot_args.has("norelief"):
+			m.set_shader_parameter("relief", 0.0)
+		if shot_args.has("noforest"):
+			m.set_shader_parameter("forest_steps", 0)
 	_apply_golden()
+	if sun_rays:
+		sun_rays.set_quality(q if not shot_args.has("norays") else 0)
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
 	RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else 2048, true)

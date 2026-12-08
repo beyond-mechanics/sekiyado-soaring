@@ -5,7 +5,8 @@ render_mode cull_disabled, diffuse_burley, specular_disabled;
 
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec2 wind = vec2(0.0);   // 風の向き×風速 [m/s]（ワールド座標 x, z）
-uniform float leaf_limit = 0.75; // テクスチャの u がこれより左を「葉」とみなす（ヨシは全体が葉なので 1.01）
+uniform float leaf_limit = 0.75;
+uniform float mip_alpha = 0.45;   // 縮小 1 段ごとに不透明度を何倍持ち上げるか // テクスチャの u がこれより左を「葉」とみなす（ヨシは全体が葉なので 1.01）
 
 varying float leaf;
 
@@ -25,7 +26,14 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(atlas, UV);
 	ALBEDO = t.rgb * mix(vec3(1.0), COLOR.rgb, leaf);
-	ALPHA = t.a;
+	// 遠くでは縮小（ミップ）で葉の不透明度が平均されて薄まり、切り抜きで葉が消えて幹だけの「棒」に見える。
+	// 縮小の段数に応じて不透明度を持ち上げ、遠くの木も樹冠のかたまりとして残す
+	vec2 px = UV * vec2(textureSize(atlas, 0));
+	float mip = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
+	ALPHA = t.a * (1.0 + mip * mip_alpha * leaf);
+	// 冬の落葉樹の幹・枝：遠くでは細い枝先の灰色に溶けて見えるので、明るい樹皮色を灰褐色へ沈める（上空から見て「棒」が並ばない）
+	float far_k = smoothstep(60.0, 450.0, length(VERTEX));
+	ALBEDO = mix(ALBEDO, vec3(dot(ALBEDO, vec3(0.333))) * vec3(0.55, 0.50, 0.46), (1.0 - leaf) * far_k * 0.8);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ROUGHNESS = 0.9;
 	// 裏から見た葉の板が真っ黒にならないよう、法線を視線側へ向ける
