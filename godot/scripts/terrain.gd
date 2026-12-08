@@ -196,6 +196,14 @@ func build(quality: int) -> void:
 					m.set_shader_parameter("photo_hi", Vector3(h.r, h.g, h.b))
 		m.set_shader_parameter("photo", tex)
 		m.set_shader_parameter("photo_texel", Vector2(1.0 / tex.get_width(), 1.0 / tex.get_height()))
+		# 森の立体化（画質「高」以上）：写真の UV と m の比、土地被覆（樹林だけに効かせる）
+		var detail := tex_file == "terrain_detail.jpg"
+		m.set_shader_parameter("uv_per_m", Vector2(1.0 / dwidth, 1.0 / ddepth) if detail else Vector2(1.0 / wsize, 1.0 / wsize))
+		m.set_shader_parameter("forest_steps", 0 if quality < 2 else (12 if quality == 2 else 16))
+		if landcover.has("grids"):
+			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
+			m.set_shader_parameter("lc_half", float(landcover.grids.mid.half))
+			m.set_shader_parameter("lc_on", 1.0)
 		m.set_shader_parameter("relief", 1.0 if quality >= 1 else 0.0)
 		m.set_shader_parameter("grain", _grain_texture())
 		if pbr.size() > 0:

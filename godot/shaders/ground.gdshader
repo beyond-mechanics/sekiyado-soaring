@@ -20,6 +20,36 @@ uniform float sharpen = 0.0;
 uniform float sun_low = 0.0;
 
 varying vec3 world_pos;
+// 森の立体化（視差による樹冠の盛り上がり＋太陽側の樹冠が落とす影）。画質「高」以上。0 で無し
+uniform int forest_steps = 0;
+uniform float forest_height = 12.0;          // 樹冠の高さ [m]（景観の 3D の木 13〜17 m より少し低く、木が上に抜ける）
+uniform vec2 uv_per_m = vec2(0.0005);        // 写真の UV / m
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);  // 太陽への向き（main.gd の _apply_golden）
+uniform sampler2D lc_mid : filter_nearest, repeat_disable;   // 土地被覆（ESA WorldCover、10＝樹林）。夏の田の濃い緑を林と間違えないための門番
+uniform float lc_half = 25000.0;
+uniform float lc_on = 0.0;
+
+// 写真から「樹冠の高さ」（土地被覆が樹林の所だけで使う）：暗い所（樹冠とその陰）ほど高く、明るい所（林の中の空き地・道）は低い。
+// 冬の写真では落葉樹林が緑でないので、色は青っぽい所（水・影の青）を除くだけ
+float photo_tree(vec2 uv) {
+	vec3 p = texture(photo, uv, 1.0).rgb;
+	float l = dot(p, vec3(0.299, 0.587, 0.114));
+	return smoothstep(0.34, 0.14, l) * smoothstep(-0.04, 0.0, p.g - p.b);
+}
+
+// 土地被覆で樹林の所（24 m 格子を 4 点で補間し、縁を少し広げる）
+float lc_forest(vec2 p) {
+	if (lc_on < 0.5) return 1.0;
+	vec2 sz = vec2(textureSize(lc_mid, 0));
+	vec2 f = (p + lc_half) / (2.0 * lc_half) * sz - 0.5;
+	ivec2 i = ivec2(floor(f));
+	vec2 t = fract(f);
+	float a = float(int(round(texelFetch(lc_mid, i, 0).r * 255.0)) == 10);
+	float b = float(int(round(texelFetch(lc_mid, i + ivec2(1, 0), 0).r * 255.0)) == 10);
+	float c = float(int(round(texelFetch(lc_mid, i + ivec2(0, 1), 0).r * 255.0)) == 10);
+	float d = float(int(round(texelFetch(lc_mid, i + ivec2(1, 1), 0).r * 255.0)) == 10);
+	return smoothstep(0.05, 0.5, mix(mix(a, b, t.x), mix(c, d, t.x), t.y));
+}
 // 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
 uniform sampler2D cloud_shadow : filter_linear, repeat_disable;
 uniform vec3 cloud_rect = vec3(-30000.0, -30000.0, 0.0);   // x, z の左上と 1/幅
@@ -50,11 +80,60 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = clamp((texture(photo, UV).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+	vec2 puv = UV;
+	float dist0 = length(world_pos - CAMERA_POSITION_WORLD);
+	float canopy_shade = 1.0;
+	float canopy_side = 0.0;
+	vec2 canopy_grad = vec2(0.0);
+	if (forest_steps > 0) {
+		float ff = smoothstep(40.0, 160.0, dist0) * (1.0 - smoothstep(2200.0, 3500.0, dist0));
+		float gate = ff > 0.001 ? lc_forest(world_pos.xz) : 0.0;
+		if (gate > 0.001) {
+			float H = forest_height * ff * gate;
+			vec3 V = normalize(CAMERA_POSITION_WORLD - world_pos);
+			// 視線が樹冠の高さ H にある所から地面（この画素）まで、視線をたどって樹冠に当たる所を探す
+			vec2 span = V.xz / max(V.y, 0.08) * H * uv_per_m;
+			int n = forest_steps;
+			float dh = 1.0 / float(n);
+			vec2 p = UV + span;
+			float ray = 1.0;
+			float prev_t = photo_tree(p);
+			float hit_t = 0.0;
+			for (int i = 0; i < n; i++) {
+				float t = photo_tree(p);
+				if (t >= ray) { hit_t = t; break; }
+				p -= span * dh;
+				ray -= dh;
+				prev_t = t;
+			}
+			puv = p;
+			// 樹冠の上か、樹冠の横（林の縁の壁）か：当たった高さが樹冠の頂より低いほど横
+			canopy_side = clamp((hit_t - ray) * 3.0, 0.0, 1.0) * step(0.05, hit_t);
+			// 樹冠の丸み（林らしさの傾きを法線に）
+			float tx = photo_tree(p + vec2(photo_texel.x * 3.0, 0.0));
+			float tz = photo_tree(p + vec2(0.0, photo_texel.y * 3.0));
+			canopy_grad = vec2(hit_t - tx, hit_t - tz) * 1.6 * ff;
+			// 太陽側の樹冠が落とす影：当たった所から太陽へ向かってたどる
+			if (sun_dir.y > 0.02) {
+				vec3 L = normalize(sun_dir);
+				float h0 = max(ray, 0.0);
+				vec2 sspan = L.xz / max(L.y, 0.06) * H * uv_per_m;
+				float sh = 0.0;
+				for (int k = 1; k <= 6; k++) {
+					float fk = float(k) / 6.0;
+					float rh = h0 + fk * (1.0 - h0);
+					float t = photo_tree(p + sspan * fk * (1.0 - h0));
+					sh = max(sh, smoothstep(rh, rh + 0.15, t));
+				}
+				canopy_shade = 1.0 - 0.55 * sh * ff * gate;
+			}
+		}
+	}
+	vec3 c = clamp((texture(photo, puv).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
 	float dist = length(world_pos - CAMERA_POSITION_WORLD);
 	if (sharpen > 0.0) {
 		// 2 段ぼかした写真との差（細かい模様だけ）を足す。遠くはミップが粗くなるので自然に弱まる
-		vec3 blur = clamp((texture(photo, UV, 2.0).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+		vec3 blur = clamp((texture(photo, puv, 2.0).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
 		vec3 hp = clamp(c - blur, vec3(-0.12), vec3(0.12));
 		c = max(c + hp * sharpen * (1.0 - smoothstep(4000.0, 12000.0, dist)), 0.0);
 	}
@@ -95,9 +174,9 @@ void fragment() {
 		float rf = relief * smoothstep(40.0, 250.0, dist) * (1.0 - smoothstep(3000.0 + 5000.0 * sun_low, 7000.0 + 7000.0 * sun_low, dist));
 		if (rf > 0.001) {
 			vec3 lw = vec3(0.299, 0.587, 0.114);
-			float l0 = dot(texture(photo, UV).rgb, lw);
-			float lx = dot(texture(photo, UV + vec2(photo_texel.x * 2.0, 0.0)).rgb, lw);
-			float lz = dot(texture(photo, UV + vec2(0.0, photo_texel.y * 2.0)).rgb, lw);
+			float l0 = dot(texture(photo, puv).rgb, lw);
+			float lx = dot(texture(photo, puv + vec2(photo_texel.x * 2.0, 0.0)).rgb, lw);
+			float lz = dot(texture(photo, puv + vec2(0.0, photo_texel.y * 2.0)).rgb, lw);
 			// 暗い所（林・影）を高いとみなす：明るさの傾きを法線の傾きに
 			vec2 grad = vec2(l0 - lx, l0 - lz) * 4.0 * rf * rk;
 			// 林（暗い緑）は木の一本一本の丸み：細かいノイズで法線を揺らす
@@ -112,6 +191,13 @@ void fragment() {
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wn - vec3(0.0, 1.0, 0.0), 0.0)).xyz);
 		}
 	}
+	if (forest_steps > 0 && (canopy_side > 0.0 || canopy_grad != vec2(0.0))) {
+		// 林の縁の壁は暗く（幹と林の中の陰）、樹冠の丸みで陰影
+		c *= 1.0 - 0.45 * canopy_side;
+		vec3 wn = normalize(vec3(-canopy_grad.x, 1.0, -canopy_grad.y));
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wn - vec3(0.0, 1.0, 0.0), 0.0)).xyz);
+	}
+	c *= canopy_shade;
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = c * (1.0 - 0.38 * cs);
 	ROUGHNESS = 0.95;
