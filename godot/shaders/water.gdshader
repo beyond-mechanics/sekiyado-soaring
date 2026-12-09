@@ -16,6 +16,9 @@ uniform vec2 flow = vec2(0.0, 0.02);                          // 水の流れ（
 // 太陽のきらめき（main.gd の _set_sun から。sun_col は太陽光の色×強さ）
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 sun_col = vec3(1.0);
+// 対岸の映り込み：浅い角度で反射した視線は空ではなく対岸の土手・樹木・ヨシに当たる（低い所から見た川が白く飛ばないように）
+uniform vec3 bank_color = vec3(0.045, 0.055, 0.035);   // 線形
+uniform float bank_height = 9.0;                        // 対岸の土手・ヨシ・木の高さ [m]（水面から）
 
 varying vec3 wpos;
 
@@ -39,6 +42,25 @@ void fragment() {
 	float cosv = clamp(dot(wn, v), 0.0, 1.0);
 	float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
 	vec3 sky = mix(sky_horizon, sky_top, pow(clamp(r.y, 0.0, 1.0), 0.5));
+	// 対岸の映り込み：反射した視線の向きに水域マスクをたどって対岸までの距離 d を求め、
+	// 土手・ヨシ・木の高さ bank_height が見込む角度（bank_height / d）より低い反射は対岸の色にする。
+	// 対岸の近くほど暗い帯になる。境目は波を弱めた法線で決める（そのままだと波ごとに白黒の縞になる）
+	vec3 rs_ = reflect(-v, normalize(vec3(n2.x * 0.3, 1.0, n2.y * 0.3)));
+	float bank = 0.0;
+	if (mask_on > 0.5 && rs_.y < 0.5) {
+		vec2 dir = normalize(rs_.xz + vec2(1e-5));
+		float hgt = bank_height * (0.7 + 0.6 * texture(wave_a, p / 300.0).x);   // 対岸の高さは場所で違う
+		for (int i = 1; i <= 12; i++) {
+			float d = float(i * i) * 2.5;   // 2.5〜360 m
+			float w = texture(water_mask, (p + dir * d - mask_rect.xy) * mask_rect.z).r;
+			if (w < 0.35) {
+				float a = hgt / d;
+				bank = (1.0 - smoothstep(a * 0.75, a * 1.25, rs_.y)) * 0.85;
+				break;
+			}
+		}
+	}
+	sky = mix(sky, bank_color + sky_horizon * 0.08, bank);
 	ALBEDO = deep_color;
 	// 太陽の映り込み：波の向きで細かくきらめく鋭い光と、その周りのにじみ
 	float rs = max(dot(r, sun_dir), 0.0);
@@ -46,7 +68,8 @@ void fragment() {
 	EMISSION = sky * fres * 0.9 + glint;
 	ROUGHNESS = 0.06;
 	METALLIC = 0.0;
-	SPECULAR = 0.5;
+	// エンジン側の空の反射（鏡面）も、対岸に当たる浅い反射では弱める
+	SPECULAR = 0.5 * (1.0 - bank * 0.9);
 	float m = mask_on > 0.5 ? smoothstep(0.2, 0.7, texture(water_mask, (p - mask_rect.xy) * mask_rect.z).r) : 1.0;
 	ALPHA = clamp(mix(0.82, 0.97, fres), 0.0, 1.0) * m;
 }
