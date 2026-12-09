@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { groundDetailUniforms, GROUND_PBR_PARS, GROUND_PBR_ALBEDO, GROUND_PBR_ROUGHNESS, GROUND_PBR_NORMAL } from './ground.js';
 import { CLOUD_SHADOW_PARS, CLOUD_SKY_DIM, cloudShadowLookup, lightsWithCloudShadow, cloudShadowUniforms } from './clouds.js';
+import { mergePlateau } from './osm.js';
 
 const R_EARTH = 6371000;
 
@@ -19,6 +20,13 @@ export async function loadTerrainData(progress) {
   // OpenStreetMap の建物・道路・土地利用（scripts/fetch-osm.mjs で作成。なければ従来どおり写真だけで景観を作る）
   let osm = null;
   try { const r = await fetch('data/osm.json'); if (r.ok) osm = await r.json(); } catch { /* なし */ }
+  // PLATEAU（国交省 3D 都市モデル）の建物の実測の高さ（scripts/fetch-plateau.py で作成。なければ OSM だけ）
+  if (osm) {
+    try {
+      const r = await fetch('data/plateau.json');
+      if (r.ok) { const s = mergePlateau(osm, await r.json()); console.log('PLATEAU：高さ', s.matched, '棟、追加', s.added, '棟'); }
+    } catch (e) { console.warn('PLATEAU の建物を読み込めませんでした', e); }
+  }
   // 遠景の土地被覆（ESA WorldCover。scripts/build-far-landcover.mjs で作成。なければ従来の推定色）
   let landcover = null;
   try {

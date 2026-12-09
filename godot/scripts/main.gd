@@ -392,6 +392,10 @@ func reset_flight(fly: bool) -> void:
 		x = -hs * 1900.0
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
+	if shot_args.has("pos"):
+		var pv: PackedFloat64Array = str(shot_args.pos).split_floats(",")   # 画面確認用：位置 x（東）, z（南）[m]
+		x = pv[0]
+		z = pv[1]
 	if shot_args.has("hdg"):
 		heading = deg_to_rad(float(shot_args.hdg))   # 画面確認用：機首方位 [度]
 	var a := FlightModel.aircraft(type)
@@ -885,7 +889,7 @@ func _build_ui() -> void:
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
 	var credit := Label.new()
-	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
+	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、国交省 PLATEAU、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)

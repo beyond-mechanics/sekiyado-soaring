@@ -144,6 +144,58 @@ function addWallWeathering(m) {
   return m;
 }
 
+// ---------------------------------------------------------------- PLATEAU（国交省 3D 都市モデル）
+
+// PLATEAU の建物（assets/data/plateau.json、scripts/fetch-plateau.py で作成）を OSM の建物に重ねる。
+// ・OSM の建物の中心が PLATEAU の建物の中にあれば、実測の高さ（measuredHeight＝地面から屋根の最高点）を使う
+// ・OSM に無い PLATEAU の建物は足す（野田市は未整備なので、対岸の境町・幸手市・杉戸町だけ）
+const PLATEAU_TYPE = { 401: 'house', 402: 'apartments', 403: 'house', 404: 'house', 411: 'office', 412: 'commercial', 413: 'commercial', 414: 'commercial', 415: 'commercial', 421: 'public', 422: 'industrial', 431: 'industrial', 441: 'farm_auxiliary', 451: 'public', 452: 'public', 453: 'public', 454: 'public', 461: 'industrial' };
+
+export function mergePlateau(osm, plateau) {
+  if (!osm || !plateau?.buildings?.length) return { matched: 0, added: 0 };
+  const CELL = 50, grid = new Map();
+  const key = (x, z) => Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
+  const pl = plateau.buildings.map((b) => {
+    const r = ringOf(b.pts);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, cx = 0, cz = 0;
+    for (const [x, z] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); cx += x; cz += z; }
+    return { b, r, x0, x1, z0, z1, cx: cx / r.length, cz: cz / r.length, used: false };
+  }).filter(p => p.r.length >= 3);
+  for (const p of pl) {
+    for (let gx = Math.floor(p.x0 / CELL); gx <= Math.floor(p.x1 / CELL); gx++)
+      for (let gz = Math.floor(p.z0 / CELL); gz <= Math.floor(p.z1 / CELL); gz++) {
+        const k = gx + ',' + gz; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p);
+      }
+  }
+  const find = (x, z) => (grid.get(key(x, z)) || []).find(p => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1 && pointInRing(x, z, p.r));
+  // OSM の建物の場所の索引（PLATEAU だけの建物か調べる用）
+  const og = new Map();
+  let matched = 0;
+  for (const b of osm.buildings || []) {
+    const r = ringOf(b.pts);
+    if (r.length < 3) continue;
+    let cx = 0, cz = 0; for (const [x, z] of r) { cx += x; cz += z; } cx /= r.length; cz /= r.length;
+    const k = key(cx, cz); if (!og.has(k)) og.set(k, []); og.get(k).push(r);
+    const p = find(cx, cz);
+    if (!p) continue;
+    p.used = true;
+    if (p.b.h > 1.5 && !b.height) { b.height = p.b.h; b.plateau = 1; matched++; }
+  }
+  const inOsm = (x, z) => {
+    const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const r of og.get((gx + i) + ',' + (gz + j)) || []) if (pointInRing(x, z, r)) return true;
+    return false;
+  };
+  let added = 0;
+  for (let i = 0; i < pl.length; i++) {
+    const p = pl[i];
+    if (p.used || !(p.b.h > 1.5) || inOsm(p.cx, p.cz)) continue;
+    osm.buildings.push({ id: 900000000 + i, pts: p.b.pts, type: PLATEAU_TYPE[p.b.usage] || 'yes', height: p.b.h, plateau: 1 });
+    added++;
+  }
+  return { matched, added };
+}
+
 // ---------------------------------------------------------------- 建物ツール
 
 export function buildOsmBuildings(group, osm, height, samplePhoto, quality, skip) {
