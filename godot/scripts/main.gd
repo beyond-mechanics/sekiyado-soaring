@@ -103,8 +103,9 @@ func _ready() -> void:
 
 	_build_environment()
 	_build_props()
+	# 自機は画質「軽量」でも詳細モデル：簡略モデル（_lod1）の胴体はコックピット内装と面が重なり、室内視点で縞（Z ファイティング）になる
 	for k in ["glider", "dimona"]:
-		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", settings.quality)
+		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", 1)
 		add_child(models[k])
 		cockpits[k] = Cockpit.create(models[k], k)
 	sound = SimAudio.new()
@@ -971,6 +972,8 @@ func _apply_quality() -> void:
 	_apply_golden()
 	if sun_rays:
 		sun_rays.set_quality(q if not shot_args.has("norays") else 0)
+	if shot_args.has("nocoredark") and clouds and clouds.material:
+		clouds.material.set_shader_parameter("core_dark", 0.0)
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
 	RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else 2048, true)

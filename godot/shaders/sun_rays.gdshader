@@ -12,7 +12,7 @@ uniform float strength = 0.0;        // 0 で何もしない
 uniform float glare = 0.0;           // まぶしさ・ゴーストの強さ
 uniform int samples = 32;
 uniform float aspect = 1.7778;
-uniform float threshold = 0.92;      // これより明るい画素だけが光を出す（表示色の明るさ）
+uniform float threshold = 0.96;      // これより明るい画素だけが光を出す（表示色の明るさ）
 
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
@@ -29,14 +29,27 @@ void fragment() {
 		float j = fract(sin(dot(FRAGCOORD.xy, vec2(12.9898, 78.233))) * 43758.5453);
 		vec2 p = uv + stepv * j;   // 毎画素ずらして縞を消す
 		// 光を出す明るさの境目は、太陽のあたりの明るさを基準にする（夕方の橙の空でも筋が出るように）
+		// 基準は太陽のまわりの輪の明るい方の平均（Compatibility は画面のミップマップが無く、
+		// ミップを当てにすると基準が 0 になって雲まで光り、筋が「にじみ」になっていた）
 		bool sun_in = sun_uv.x > 0.0 && sun_uv.x < 1.0 && sun_uv.y > 0.0 && sun_uv.y < 1.0;
-		float ref = sun_in ? lum(textureLod(screen_tex, sun_uv, 4.0).rgb) : 0.95;
-		float thr = clamp(ref * 0.93, 0.55, threshold);
+		float ref = 0.95;
+		if (sun_in) {
+			float s1 = 0.0, s2 = 0.0;
+			for (int k = 0; k < 8; k++) {
+				float a = float(k) * 0.7854;
+				vec2 o = vec2(cos(a) / aspect, sin(a)) * 0.035;
+				float l = lum(textureLod(screen_tex, clamp(sun_uv + o, vec2(0.001), vec2(0.999)), 0.0).rgb);
+				s1 += l;
+				s2 = max(s2, l);
+			}
+			ref = mix(s1 / 8.0, s2, 0.6);
+		}
+		float thr = clamp(ref * 0.96, 0.6, threshold);
 		float acc = 0.0;
 		float w = 1.0;
 		for (int i = 0; i < n; i++) {
-			vec3 c = textureLod(screen_tex, clamp(p, vec2(0.001), vec2(0.999)), 1.5).rgb;
-			float m = smoothstep(thr, thr + 0.12, lum(c));
+			vec3 c = textureLod(screen_tex, clamp(p, vec2(0.001), vec2(0.999)), 0.0).rgb;
+			float m = smoothstep(thr, thr + 0.06, lum(c));
 			// 太陽に近い光源ほど強く（雲の縁の白は遠いと光らない）
 			float ds = length((p - sun_uv) * vec2(aspect, 1.0));
 			m *= exp(-ds * 7.0);
