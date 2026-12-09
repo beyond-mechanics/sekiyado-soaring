@@ -8,6 +8,8 @@
 - **ESA WorldCover 10 m 2021 v200**（CC BY 4.0、AWS Open Data）：遠景（約300km四方）の土地被覆（森・畑・市街地・水面など）に使用。
   © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
   https://esa-worldcover.org/ 　縮小・分類ごとの色付けを加えて使用（scripts/build-far-landcover.mjs）。
+- **3D都市モデル（Project PLATEAU）**（国土交通省、PLATEAU サイトポリシーに基づき CC BY 4.0 互換）：幸手市（2024 年度）・杉戸町（2023 年度）の建築物モデル（LOD1）の輪郭と実測の高さを加工して使用（scripts/fetch-plateau.py → assets/data/plateau.json）。
+  「3D都市モデル（Project PLATEAU）」（国土交通省）を加工して作成。https://www.mlit.go.jp/plateau/
 - **関宿滑空場 ご利用の手引き**：滑走路の配置の参考。https://www.sekiyado-gf.jp/?page_id=39
 - **three.js**（MIT License）© 2010-2024 three.js authors
 - **Electron**（MIT License）© Electron contributors / GitHub Inc.

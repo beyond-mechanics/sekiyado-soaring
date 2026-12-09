@@ -1,0 +1,32 @@
+# PLATEAU（国交省の 3D 都市モデル）の建物の輪郭と高さを取得して assets/data/plateau.json を作り、そのブランチにコミットします。
+# クラウドの作業環境からは G 空間情報センターに届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+name: Fetch PLATEAU buildings
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/fetch-plateau.py', '.github/workflows/fetch-plateau.yml']
+concurrency:
+  group: fetch-plateau-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/fetch-plateau.py
+      - name: Commit plateau.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/data/plateau.json
+          git diff --cached --quiet && exit 0
+          git commit -m "PLATEAU の建物（境町・幸手市・杉戸町）を取得（出典：国土交通省 3D都市モデル）"
+          git pull --rebase
+          git push

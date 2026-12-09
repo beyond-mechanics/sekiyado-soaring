@@ -8,6 +8,7 @@ uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform float bright = 1.0;   // 描画方式による明るさの差の補正
 uniform vec3 sun_tint = vec3(1.0);   // 太陽光の色×強さ（夕方は暖色で暗く。main.gd の _set_sun から）
 uniform vec3 haze = vec3(0.72, 0.79, 0.87);   // 霞の色
+uniform float core_dark = 1.0;   // 逆光で芯を暗くする度合い（0 で従来どおり、比較用）
 
 varying float hr;
 varying vec3 to_cam;
@@ -58,13 +59,16 @@ void fragment() {
 	vec3 shade_col = vec3(0.70, 0.75, 0.85);   // 空の青を映した影
 	vec3 col = mix(shade_col, lit_col, wrap) * base_shade * (0.92 + 0.08 * t.r);
 	col *= (0.78 + 0.22 * sunUp);
-	// 逆光：薄い縁が太陽の色で輝く（シルバーライニング）
-	// 太陽の方を見ると雲全体が前方散乱で明るく、薄い縁ほど強く光る
+	// 逆光：厚い芯は太陽をさえぎって灰色に沈み、薄い縁だけが太陽の色で輝く（シルバーライニング）。
+	// 芯が空より暗いことで、雲のすき間から光芒（sun_rays）が筋になって出る
 	float back = pow(max(0.0, dot(-to_cam, sun_dir)), 4.0);
-	col = mix(col, max(col, vec3(0.86, 0.84, 0.82)), back * 0.6);
 	vec3 dl = (wpix - cloud.xyz) / cloud.w;
 	float edge = length(dl - dot(dl, to_cam) * to_cam);   // 雲全体の輪郭からの近さ（1 で縁）
-	col += vec3(1.0, 0.93, 0.80) * back * smoothstep(0.55, 1.15, edge) * 0.8;
+	float rim = smoothstep(0.55, 1.15, edge);
+	float thin = rim * (1.0 - t.a * 0.5);   // 綿の薄いところほど光を通す
+	col *= mix(1.0, mix(0.66, 1.0, rim), back * core_dark);
+	col = mix(col, max(col, vec3(0.86, 0.84, 0.82)), back * 0.6 * mix(rim, 1.0, 1.0 - core_dark));
+	col += vec3(1.0, 0.93, 0.80) * back * (rim * 0.8 + thin * 0.4);
 	col *= sun_tint;
 	col = mix(col, haze * 1.05, 0.12);
 	// 遠くの雲は空の色に溶ける
