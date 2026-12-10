@@ -41,7 +41,7 @@ vec3 total_mie(float T) {
 
 float hg_phase(float c, float g) {
 	float g2 = g * g;
-	return ONE_OVER_FOURPI * ((1.0 - g2) / pow(1.0 - 2.0 * g * c + g2, 1.5));
+	return ONE_OVER_FOURPI * ((1.0 - g2) / pow(max(1.0 - 2.0 * g * c + g2, 1e-6), 1.5));
 }
 
 // Preetham の空の色（sun_dir の太陽で）。cubemap=true なら太陽の円盤を入れない
@@ -50,15 +50,15 @@ vec3 preetham(vec3 dir, vec3 sun_dir, bool disc, out vec3 fex_out) {
 	float sun_e = sun_intensity(dot(sun_dir, up));
 	vec3 beta_r = TOTAL_RAYLEIGH * rayleigh;
 	vec3 beta_m = total_mie(turbidity) * mie_coefficient;
-	float zenith = acos(max(0.0, dot(up, dir)));
+	float zenith = acos(clamp(dot(up, dir), 0.0, 1.0));
 	float inv = 1.0 / (cos(zenith) + 0.15 * pow(93.885 - degrees(zenith), -1.253));
 	vec3 fex = exp(-(beta_r * RAYLEIGH_ZENITH_LENGTH * inv + beta_m * MIE_ZENITH_LENGTH * inv));
 	fex_out = fex;
 	float cos_t = dot(dir, sun_dir);
-	float r_phase = THREE_OVER_SIXTEENPI * (1.0 + pow(cos_t * 0.5 + 0.5, 2.0));
+	float r_phase = THREE_OVER_SIXTEENPI * (1.0 + pow(clamp(cos_t * 0.5 + 0.5, 0.0, 1.0), 2.0));
 	vec3 beta_theta = beta_r * r_phase + beta_m * hg_phase(cos_t, mie_directional_g);
-	vec3 lin = pow(sun_e * (beta_theta / (beta_r + beta_m)) * (1.0 - fex), vec3(1.5));
-	lin *= mix(vec3(1.0), pow(sun_e * (beta_theta / (beta_r + beta_m)) * fex, vec3(0.5)), clamp(pow(1.0 - dot(up, sun_dir), 5.0), 0.0, 1.0));
+	vec3 lin = pow(max(sun_e * (beta_theta / (beta_r + beta_m)) * (1.0 - fex), vec3(0.0)), vec3(1.5));
+	lin *= mix(vec3(1.0), pow(max(sun_e * (beta_theta / (beta_r + beta_m)) * fex, vec3(0.0)), vec3(0.5)), clamp(pow(max(1.0 - dot(up, sun_dir), 0.0), 5.0), 0.0, 1.0));
 	vec3 l0 = vec3(0.1) * fex;
 	if (disc) {
 		l0 += sun_e * 19000.0 * fex * smoothstep(SUN_ANGULAR_DIAMETER_COS, SUN_ANGULAR_DIAMETER_COS + 0.00002, cos_t) * 0.02;
@@ -93,7 +93,9 @@ void sky() {
 		// 2) 地平線の夕焼けの帯：太陽の方角ほど強く、太陽が沈むほど 黄→橙→赤→紫 と色が深くなり、帯は低く細く
 		vec2 dh = normalize(dir.xz + vec2(1e-5));
 		vec2 sh = normalize(sun_dir.xz + vec2(1e-5));
-		float az = dot(dh, sh) * 0.5 + 0.5;               // 1＝太陽の方角、0＝反対
+		// 0〜1 に収める：方角によっては丸め誤差でわずかに負（-6e-8 など）になり、pow(負, 2.2) が Mac（Metal）では NaN になって、
+		// 空の光（環境光・霧の色）全体が黒くなっていた（太陽が西南西にある夕方だけ起きる）
+		float az = clamp(dot(dh, sh) * 0.5 + 0.5, 0.0, 1.0);   // 1＝太陽の方角、0＝反対
 		float glow_amt = smoothstep(-0.20, -0.02, e) * (1.0 - smoothstep(0.05, 0.50, e));
 		vec3 col_hi = vec3(1.00, 0.78, 0.48);   // 太陽がまだ高め（黄金色）
 		vec3 col_mid = vec3(1.00, 0.50, 0.20);  // 日没（橙）
@@ -139,5 +141,9 @@ void sky() {
 	// 地平線より下は地面の色（遠くの霞に溶かす）
 	float below = smoothstep(0.0, -0.08, dir.y);
 	c = mix(c, mix(c, ground_color * brightness, 0.6), below);
-	COLOR = c;
+	// 念のため：計算不能値（NaN・無限大）は空の環境光・霧の色を通じて画面全体を黒くするので、出さない
+	if (any(isnan(c)) || any(isinf(c))) {
+		c = vec3(0.1, 0.12, 0.16);
+	}
+	COLOR = clamp(c, vec3(0.0), vec3(64.0));
 }
