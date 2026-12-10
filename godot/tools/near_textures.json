@@ -1,12 +1,35 @@
 {
   "note": "近景の写真素材（すべて CC0）。fetch_near_textures.py が godot/data/near/<名前>_<albedo|normal>.jpg に保存する",
   "materials": {
-    "grass": {"src": "acg", "id": "Grass004", "note": "刈った草地（滑走路の芝・河川敷）"},
-    "dry":   {"src": "ph", "id": "withered_grass", "note": "枯れ草（冬の土手・草地の明るい所）"},
-    "field": {"src": "ph", "id": "farm_soil", "note": "畑の土"},
-    "gravel": {"src": "ph", "id": "gravel_road", "note": "未舗装路・砂利"},
-    "roof":  {"src": "ph", "id": "grey_roof_tiles", "note": "勾配屋根の瓦（色は航空写真のまま、模様と凹凸だけ）"},
-    "wall":  {"src": "ph", "id": "grey_plaster", "note": "外壁のモルタル（色は元のまま、むらと凹凸だけ）"},
-    "bark":  {"src": "ph", "id": "japanese_zelkova_bark", "note": "樹皮（ケヤキ）"}
+    "grass": {
+      "src": "acg",
+      "id": "Grass004",
+      "note": "刈った草地（滑走路の芝・河川敷）"
+    },
+    "dry": {
+      "src": "ph",
+      "id": "withered_grass",
+      "note": "枯れ草（冬の土手・草地の明るい所）"
+    },
+    "field": {
+      "src": "ph",
+      "id": "farm_soil",
+      "note": "畑の土"
+    },
+    "roof": {
+      "src": "ph",
+      "id": "grey_roof_tiles",
+      "note": "勾配屋根の瓦（色は航空写真のまま、模様と凹凸だけ）"
+    },
+    "wall": {
+      "src": "ph",
+      "id": "grey_plaster",
+      "note": "外壁のモルタル（色は元のまま、むらと凹凸だけ）"
+    },
+    "bark": {
+      "src": "ph",
+      "id": "japanese_zelkova_bark",
+      "note": "樹皮（ケヤキ）"
+    }
   }
 }

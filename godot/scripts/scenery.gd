@@ -41,12 +41,12 @@ func _build_static(quality: int) -> void:
 		mi.visibility_range_end_margin = 300.0
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if quality > 0 else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_fix_materials(mi.mesh)
+		_fix_materials(mi.mesh, quality if nm.begins_with("scenery") else -1)
 
 
 # glTF の頂点色（屋根の色は航空写真から取ってある）を色として使い、透明な葉・ヨシは切り抜きにする
 var _fixed := {}
-func _fix_materials(mesh: Mesh) -> void:
+func _fix_materials(mesh: Mesh, building_quality := -1) -> void:
 	if mesh == null:
 		return
 	for i in mesh.get_surface_count():
@@ -64,12 +64,39 @@ func _fix_materials(mesh: Mesh) -> void:
 			var has_color: bool = arr.size() > Mesh.ARRAY_COLOR and arr[Mesh.ARRAY_COLOR] != null
 			m.vertex_color_use_as_albedo = has_color
 			m.vertex_color_is_srgb = false
+			# 建物の壁（窓のテクスチャ）と屋根（色だけ）：写真素材で瓦・モルタルの質感を足す（画質「標準」以上）
+			if building_quality >= 1 and has_color and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				var bmat := _building_material(m.albedo_texture)
+				if bmat:
+					_fixed[mat] = bmat
+					mesh.surface_set_material(i, bmat)
+					continue
 			if m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and m.albedo_texture != null:
 				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 				m.alpha_scissor_threshold = 0.4
 				m.cull_mode = BaseMaterial3D.CULL_DISABLED
 			_fixed[mat] = m
 		mesh.surface_set_material(i, _fixed[mat])
+
+
+# 建物の材質（shaders/building.gdshader）。素材が無ければ null（従来の材質のまま）
+var _bld_tex := {}
+func _building_material(windows: Texture2D) -> ShaderMaterial:
+	const NEAR := "res://data/near/"
+	if not ResourceLoader.exists(NEAR + "roof_albedo.jpg") or not ResourceLoader.exists(NEAR + "wall_albedo.jpg"):
+		return null
+	if _bld_tex.is_empty():
+		for k in ["roof_albedo", "roof_normal", "wall_albedo", "wall_normal"]:
+			_bld_tex[k] = load(NEAR + k + ".jpg")
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/building.gdshader")
+	sm.set_shader_parameter("roof_tex", _bld_tex.roof_albedo)
+	sm.set_shader_parameter("roof_n", _bld_tex.roof_normal)
+	sm.set_shader_parameter("wall_tex", _bld_tex.wall_albedo)
+	sm.set_shader_parameter("wall_n", _bld_tex.wall_normal)
+	sm.set_shader_parameter("windows", windows)
+	sm.set_shader_parameter("use_windows", 1.0 if windows else 0.0)
+	return sm
 
 
 # 水面の材質：波の法線は継ぎ目のない雑音から作る。岸の透明度は焼いた水域マスク
@@ -217,6 +244,9 @@ func _make_tree_material(tree_meshes: Array) -> ShaderMaterial:
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://shaders/tree.gdshader")
 	sm.set_shader_parameter("atlas", tex)
+	if ResourceLoader.exists("res://data/near/bark_albedo.jpg"):
+		sm.set_shader_parameter("bark", load("res://data/near/bark_albedo.jpg"))
+		sm.set_shader_parameter("bark_on", 1.0)
 	return sm
 
 

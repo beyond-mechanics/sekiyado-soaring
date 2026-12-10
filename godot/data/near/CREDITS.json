@@ -33,17 +33,6 @@
       "url": "https://polyhaven.com/a/farm_soil",
       "used_for": "畑の土"
     },
-    "gravel": {
-      "source": "Poly Haven",
-      "id": "gravel_road",
-      "name": "Gravel Road",
-      "authors": [
-        "Amal Kumar"
-      ],
-      "license": "CC0 1.0",
-      "url": "https://polyhaven.com/a/gravel_road",
-      "used_for": "未舗装路・砂利"
-    },
     "roof": {
       "source": "Poly Haven",
       "id": "grey_roof_tiles",

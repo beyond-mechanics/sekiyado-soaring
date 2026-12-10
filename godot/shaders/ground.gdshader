@@ -60,6 +60,8 @@ uniform float pbr_on = 0.0;
 uniform sampler2D pbr_grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D pbr_soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D pbr_asphalt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pbr_dry : source_color, filter_linear_mipmap_anisotropic, repeat_enable;   // 枯れ草（冬の土手・草地）。凹凸は芝のものを使う（サンプラーの数を増やさない）
+uniform float pbr_dry_on = 0.0;
 uniform sampler2D pbr_grass_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D pbr_soil_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D pbr_asphalt_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -147,16 +149,23 @@ void fragment() {
 		float wA = clamp(mk.r * 1.2, 0.0, 1.0);
 		float wG = (1.0 - wA) * clamp(max(mk.b, green) - mk.g * 0.6, 0.0, 1.0);
 		float wS = max(0.0, 1.0 - wA - wG);
-		vec3 det = pbr_detail(pbr_grass, p / 3.0) * wG
+		// 草地のうち、写真が緑でない所（冬の芝・土手の枯れ草）は枯れ草の素材
+		float wD = pbr_dry_on * wG * (1.0 - green);
+		wG -= wD;
+		// 近く（〜60 m）は細かい模様を強く、3 段のスケールを重ねて繰り返しを目立たなくする
+		float near_k = 1.0 - smoothstep(15.0, 90.0, dist);
+		vec3 det = pbr_detail(pbr_grass, p / 2.2) * wG
 			+ pbr_detail(pbr_soil, p / 2.6) * wS
-			+ pbr_detail(pbr_asphalt, p / 5.5) * wA;
-		// 2 段目の大きなスケールも重ねて、繰り返し模様を目立たなくする
-		vec3 det2 = pbr_detail(pbr_grass, p / 23.0) * wG + pbr_detail(pbr_soil, p / 19.0) * wS + vec3(wA);
-		c *= mix(vec3(1.0), det * mix(vec3(1.0), det2, 0.5), pf * 0.6);
+			+ pbr_detail(pbr_asphalt, p / 5.5) * wA
+			+ (pbr_dry_on > 0.5 ? pbr_detail(pbr_dry, p / 2.4) * wD : vec3(wD));
+		vec3 det2 = pbr_detail(pbr_grass, p / 17.0) * wG + pbr_detail(pbr_soil, p / 19.0) * wS + vec3(wA)
+			+ (pbr_dry_on > 0.5 ? pbr_detail(pbr_dry, p / 21.0) * wD : vec3(wD));
+		vec3 det3 = pbr_detail(pbr_grass, p * vec2(0.0161, 0.0187) + 0.37) * (wG + wD) + vec3(wS + wA);
+		c *= mix(vec3(1.0), det * mix(vec3(1.0), det2, 0.5) * mix(vec3(1.0), det3, 0.35), pf * mix(0.6, 0.85, near_k));
 		float lum = dot(c, vec3(0.299, 0.587, 0.114));
 		c = max(mix(vec3(lum), c, 1.0 + 0.3 * wG * pf), 0.0);
 		// 凹凸：接線空間の xy を世界の x・z の傾きとして足す（地面はほぼ水平）
-		vec2 n2 = (texture(pbr_grass_n, p / 3.0).xy * 2.0 - 1.0) * wG
+		vec2 n2 = (texture(pbr_grass_n, p / 2.2).xy * 2.0 - 1.0) * (wG + wD)
 			+ (texture(pbr_soil_n, p / 2.6).xy * 2.0 - 1.0) * wS
 			+ (texture(pbr_asphalt_n, p / 5.5).xy * 2.0 - 1.0) * wA;
 		vec3 wp = vec3(n2.x, 0.0, -n2.y) * (0.45 * pf);
