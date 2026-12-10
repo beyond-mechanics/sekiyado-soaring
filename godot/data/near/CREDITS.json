@@ -1,0 +1,81 @@
+{
+  "note": "近景の質感（すべて CC0 1.0。出典の表示義務は無いが記録しておく）",
+  "materials": {
+    "grass": {
+      "source": "ambientCG",
+      "id": "Grass004",
+      "authors": [
+        "ambientCG (Lennart Demes)"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Grass004",
+      "used_for": "刈った草地（滑走路の芝・河川敷）"
+    },
+    "dry": {
+      "source": "Poly Haven",
+      "id": "withered_grass",
+      "name": "Withered Grass",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/withered_grass",
+      "used_for": "枯れ草（冬の土手・草地の明るい所）"
+    },
+    "field": {
+      "source": "Poly Haven",
+      "id": "farm_soil",
+      "name": "Farm Soil",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/farm_soil",
+      "used_for": "畑の土"
+    },
+    "gravel": {
+      "source": "Poly Haven",
+      "id": "gravel_road",
+      "name": "Gravel Road",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/gravel_road",
+      "used_for": "未舗装路・砂利"
+    },
+    "roof": {
+      "source": "Poly Haven",
+      "id": "grey_roof_tiles",
+      "name": "Grey Roof Tiles",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/grey_roof_tiles",
+      "used_for": "勾配屋根の瓦（色は航空写真のまま、模様と凹凸だけ）"
+    },
+    "wall": {
+      "source": "Poly Haven",
+      "id": "grey_plaster",
+      "name": "Grey Plaster",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/grey_plaster",
+      "used_for": "外壁のモルタル（色は元のまま、むらと凹凸だけ）"
+    },
+    "bark": {
+      "source": "Poly Haven",
+      "id": "japanese_zelkova_bark",
+      "name": "Japanese Zelkova Bark",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/japanese_zelkova_bark",
+      "used_for": "樹皮（ケヤキ）"
+    }
+  }
+}
