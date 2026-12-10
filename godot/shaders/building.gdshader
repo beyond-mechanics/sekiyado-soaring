@@ -33,9 +33,11 @@ void fragment() {
 	vec4 win = use_windows > 0.5 ? texture(windows, UV) : vec4(1.0);
 	// 壁の色（窓のある住宅）は Electron 版の照明に合わせて暗くしてあるので、Godot では少し明るく（日本の郊外の明るいサイディング）
 	vec3 c = base * win.rgb * (use_windows > 0.5 && abs(wnrm.y) < 0.5 ? 1.45 : 1.0);
-	float glass = use_windows > 0.5 ? smoothstep(0.55, 0.35, dot(win.rgb, vec3(0.333))) : 0.0;
-	float rough = 0.85;
 	float dist = length(wpos - CAMERA_POSITION_WORLD);
+	// 窓ガラスの映り込みは近く（〜200 m）だけ。遠くの小さな窓に低い太陽が鏡のように映ると、
+	// 1〜数画素の白い点が地面のあちこちでポツポツ光って見える（夕方の Mac 版で報告）
+	float glass = use_windows > 0.5 ? smoothstep(0.55, 0.35, dot(win.rgb, vec3(0.333))) * (1.0 - smoothstep(80.0, 200.0, dist)) : 0.0;
+	float rough = 0.85;
 	float k = detail_on * (1.0 - smoothstep(250.0, 900.0, dist));
 	vec3 n = normalize(wnrm);
 	vec3 pert = vec3(0.0);
@@ -71,7 +73,7 @@ void fragment() {
 	ALBEDO = c;
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pert, 0.0)).xyz);
 	// 窓ガラス：つるつるにして空を映す
-	ROUGHNESS = mix(rough, 0.08, glass);
+	ROUGHNESS = mix(rough, 0.18, glass);
 	METALLIC = 0.0;
-	SPECULAR = mix(0.3, 0.9, glass);
+	SPECULAR = mix(0.3, 0.7, glass);
 }
