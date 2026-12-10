@@ -23,3 +23,14 @@
 ## 地面の PBR 素材（assets/data/pbr）
 
 Poly Haven（https://polyhaven.com）の CC0 素材を 1K に縮小して同梱しています（aerial_grass_rock、brown_mud_leaves_01、asphalt_02。作者 Rob Tuytel）。CC0 のため表示義務はありませんが、出典として記します。詳細は assets/data/pbr/CREDITS.json。
+
+## 近景の写真素材（godot/data/near）
+
+低空・地上で近くに見える芝・枯れ草・畑の土・瓦・外壁・樹皮の質感に、次の CC0 素材を 1K（1024 px）で同梱しています。CC0 のため表示義務はありませんが、出典として記します。詳細は godot/data/near/CREDITS.json（取得は godot/tools/fetch_near_textures.py を GitHub Actions の fetch-near-textures.yml で実行）。
+
+- 刈った草地（滑走路の芝・河川敷）：ambientCG `Grass004`（ambientCG (Lennart Demes)、CC0 1.0）https://ambientcg.com/view?id=Grass004
+- 枯れ草（冬の土手・草地の明るい所）：Poly Haven `withered_grass`（Charlotte Baglioni、CC0 1.0）https://polyhaven.com/a/withered_grass
+- 畑の土：Poly Haven `farm_soil`（Amal Kumar、CC0 1.0）https://polyhaven.com/a/farm_soil
+- 勾配屋根の瓦（色は航空写真のまま、模様と凹凸だけ）：Poly Haven `grey_roof_tiles`（Rob Tuytel、CC0 1.0）https://polyhaven.com/a/grey_roof_tiles
+- 外壁のモルタル（色は元のまま、むらと凹凸だけ）：Poly Haven `grey_plaster`（Rob Tuytel、CC0 1.0）https://polyhaven.com/a/grey_plaster
+- 樹皮（ケヤキ）：Poly Haven `japanese_zelkova_bark`（Charlotte Baglioni、CC0 1.0）https://polyhaven.com/a/japanese_zelkova_bark

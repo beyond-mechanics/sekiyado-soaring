@@ -17,6 +17,7 @@ const SETTINGS_FILE := "user://settings.json"
 
 var terrain: Terrain
 var scenery: Scenery
+var grass: GrassField
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -94,6 +95,10 @@ func _ready() -> void:
 	scenery.name = "Scenery"
 	scenery.build(settings.quality)
 	add_child(scenery)
+	grass = GrassField.new()
+	grass.name = "Grass"
+	grass.setup(terrain)
+	add_child(grass)
 	clouds = Clouds.new()
 	clouds.name = "Clouds"
 	add_child(clouds)
@@ -351,6 +356,7 @@ func _apply_weather() -> void:
 		volume_clouds.build(clouds, atmo, height)
 		volume_clouds.set_light(sun, world_env.environment)
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
+	grass.sync_params(terrain.materials[0], Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	thermal_guide.build(atmo, height)
 	mini_map.atmo = atmo
 
@@ -657,6 +663,7 @@ func _process(dt: float) -> void:
 	if sun_rays:
 		sun_rays.update(camera, sun.global_transform.basis.z.normalized(), sun.light_color, _sun_low, _twilight, dt)
 	clouds.update(s.time, dt)
+	grass.update(camera.global_position, 64 if shot_args.has("shot") else 3)
 	_update_guide(dt)
 	_update_hud()
 	if shot_args.has("shot"):
@@ -973,6 +980,8 @@ func _apply_quality() -> void:
 			m.set_shader_parameter("relief", 0.0)
 		if shot_args.has("noforest"):
 			m.set_shader_parameter("forest_steps", 0)
+	grass.set_quality(0 if shot_args.has("nograss") else q)
+	grass.sync_params(terrain.materials[0], Vector2.ZERO if atmo == null else Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	_apply_golden()
 	if sun_rays:
 		sun_rays.set_quality(q if not shot_args.has("norays") else 0)
@@ -1018,5 +1027,5 @@ func _screenshot_tick(dt: float) -> void:
 		img.save_png(shot_args.shot)
 		if shot_args.has("rec-test"):
 			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
-		print("screenshot ", shot_args.shot, " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
+		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()

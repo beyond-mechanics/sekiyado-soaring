@@ -4,6 +4,8 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_disabled;
 
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D bark : source_color, filter_linear_mipmap, repeat_enable;   // 樹皮の写真素材（ケヤキ、Poly Haven CC0）。幹の明るさのむらだけ使う
+uniform float bark_on = 0.0;
 uniform vec2 wind = vec2(0.0);   // 風の向き×風速 [m/s]（ワールド座標 x, z）
 uniform float leaf_limit = 0.75;
 uniform float mip_alpha = 0.45;   // 縮小 1 段ごとに不透明度を何倍持ち上げるか // テクスチャの u がこれより左を「葉」とみなす（ヨシは全体が葉なので 1.01）
@@ -26,6 +28,10 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(atlas, UV);
 	ALBEDO = t.rgb * mix(vec3(1.0), COLOR.rgb, leaf);
+	if (bark_on > 0.5 && leaf < 0.5) {
+		vec3 b = texture(bark, UV * vec2(6.0, 3.0)).rgb / (textureLod(bark, vec2(0.5), 12.0).rgb + 1e-3);
+		ALBEDO *= mix(vec3(1.0), vec3(dot(b, vec3(0.333))), 0.75 * (1.0 - smoothstep(30.0, 150.0, length(VERTEX))));
+	}
 	// 遠くでは縮小（ミップ）で葉の不透明度が平均されて薄まり、切り抜きで葉が消えて幹だけの「棒」に見える。
 	// 縮小の段数に応じて不透明度を持ち上げ、遠くの木も樹冠のかたまりとして残す
 	vec2 px = UV * vec2(textureSize(atlas, 0));

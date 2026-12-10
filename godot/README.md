@@ -13,6 +13,8 @@
 | `scripts/terrain.gd` | 地形。高さの補間は `src/world/terrain.js` と同じ式（滑走路周辺 DEM5＋8 km 四方＋約 300 km 四方の遠景＋約 800 km 四方の最遠景、地球の丸み付き） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
+| `scripts/grass_field.gd`・`shaders/grass.gdshader` | 低空・地上でカメラの周り（画質「標準」28 m／「高」45 m／「最高」60 m、「軽量」は無し）に生やす立体の草の株。色は根元の航空写真から取り、舗装・畑・水の上には生やさない |
+| `data/near/` | 近景の写真素材（CC0：ambientCG・Poly Haven）。芝・枯れ草・畑の土は地面（`shaders/ground.gdshader`）、瓦・モルタルは建物（`shaders/building.gdshader`）、樹皮は木の幹。色は今までどおり航空写真・頂点色で、素材からは明るさのむらと凹凸だけを足す。取り直しは `tools/fetch_near_textures.py`（Actions の `fetch-near-textures.yml`）、出典は `data/near/CREDITS.json` |
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
 | `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナは回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
 | `scripts/sim_audio.gd` | 効果音（風切り音・バリオ・エンジン・車輪・バフェット・索の離脱音）。音源ファイルは使わず起動時に合成 |

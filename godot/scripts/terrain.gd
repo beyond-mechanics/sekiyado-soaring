@@ -329,17 +329,29 @@ func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: fl
 
 # 近くで見たときの草地のざらつき（手続き生成のノイズ）
 var _grain: NoiseTexture2D = null
-# 地面の近くの質感：写真ベースの素材（芝・土・舗装。Poly Haven、CC0）を、OSM から作った素材マスクと航空写真の緑で塗り分ける。
-# 色は航空写真のまま、素材は「明るさのゆらぎ」と凹凸だけを足す（src/world/ground.js と同じ考え方）
+# 地面の近くの質感：写真ベースの素材（CC0）を、OSM から作った素材マスクと航空写真の緑で塗り分ける。
+# 色は航空写真のまま、素材は「明るさのゆらぎ」と凹凸だけを足す（src/world/ground.js と同じ考え方）。
+# 芝・枯れ草・畑の土は近景用の写真素材（data/near、ambientCG・Poly Haven）、舗装は data/pbr（Poly Haven）。出典は各フォルダの CREDITS.json
+const NEAR := "res://data/near/"
 func _load_ground_detail() -> Dictionary:
 	var u := {}
-	for k in ["grass", "soil", "asphalt"]:
-		var a: Texture2D = load(DATA + "pbr/%s_albedo.jpg" % k)
-		var n: Texture2D = load(DATA + "pbr/%s_normal.jpg" % k)
+	var files := {
+		"grass": [NEAR + "grass_albedo.jpg", NEAR + "grass_normal.jpg", DATA + "pbr/grass_albedo.jpg", DATA + "pbr/grass_normal.jpg"],
+		"soil": [NEAR + "field_albedo.jpg", NEAR + "field_normal.jpg", DATA + "pbr/soil_albedo.jpg", DATA + "pbr/soil_normal.jpg"],
+		"asphalt": [DATA + "pbr/asphalt_albedo.jpg", DATA + "pbr/asphalt_normal.jpg"],
+	}
+	for k in files:
+		var f: Array = files[k]
+		var i := 0 if ResourceLoader.exists(f[0]) else 2
+		var a: Texture2D = load(f[i])
+		var n: Texture2D = load(f[i + 1])
 		if a == null or n == null:
 			return {}
 		u["pbr_%s" % k] = a
 		u["pbr_%s_n" % k] = n
+	if ResourceLoader.exists(NEAR + "dry_albedo.jpg"):
+		u["pbr_dry"] = load(NEAR + "dry_albedo.jpg")
+		u["pbr_dry_on"] = 1.0
 	var info: Variant = _json("scenery/instances.json")
 	var mask: Texture2D = load(DATA + "scenery/ground_mask.png") if ResourceLoader.exists(DATA + "scenery/ground_mask.png") else null
 	if mask and info is Dictionary and info.has("mask_rect"):
