@@ -193,6 +193,8 @@ func _fix_instanced(mesh: Mesh) -> void:
 				sm.shader = load("res://shaders/tree.gdshader")
 				sm.set_shader_parameter("atlas", bm.albedo_texture)
 				sm.set_shader_parameter("leaf_limit", 1.01)
+				# ヨシは細い葉の線なので、遠くで不透明度を持ち上げすぎると株の板がそのまま四角い塊に見える
+				sm.set_shader_parameter("mip_alpha", 0.12)
 				_fixed[mat] = sm
 				reed_materials.append(sm)
 			else:

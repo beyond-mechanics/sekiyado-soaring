@@ -171,7 +171,8 @@ void fragment() {
 	if (relief > 0.0) {
 		// 太陽が低いほど強く・遠くまで（夕方の空撮のような陰影）
 		float rk = 1.0 + 0.7 * sun_low;
-		float rf = relief * smoothstep(40.0, 250.0, dist) * (1.0 - smoothstep(3000.0 + 5000.0 * sun_low, 7000.0 + 7000.0 * sun_low, dist));
+		// 近く（数百 m 以内）では写真の明暗のむら（枯れ草・土の濃淡）が起伏に見えて、低い太陽で迷彩のようなまだらになるので効かせない
+		float rf = relief * smoothstep(200.0, 900.0, dist) * (1.0 - smoothstep(3000.0 + 5000.0 * sun_low, 7000.0 + 7000.0 * sun_low, dist));
 		if (rf > 0.001) {
 			vec3 lw = vec3(0.299, 0.587, 0.114);
 			float l0 = dot(texture(photo, puv).rgb, lw);
@@ -187,6 +188,8 @@ void fragment() {
 				vec2 tg = vec2(n0 - texture(grain, q + vec2(0.01, 0.0)).r, n0 - texture(grain, q + vec2(0.0, 0.01)).r);
 				grad += tg * 2.5 * tree * rf * rk * (1.0 - smoothstep(800.0, 2500.0, dist));
 			}
+			// 傾きの上限：明暗の差が大きい所でも斜面は 20° ほどまで（真っ黒な影の斑点にならない）
+			grad /= max(1.0, length(grad) / 0.36);
 			vec3 wn = normalize(vec3(-grad.x, 1.0, -grad.y));
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wn - vec3(0.0, 1.0, 0.0), 0.0)).xyz);
 		}
