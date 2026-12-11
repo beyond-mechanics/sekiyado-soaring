@@ -21,10 +21,33 @@ def get_json(url):
 KEYS = ['grass', 'lawn', 'meadow', 'ground', 'soil', 'mud', 'dirt', 'field', 'farm', 'asphalt', 'road', 'gravel',
         'roof', 'tile', 'plaster', 'stucco', 'wall', 'facade', 'siding', 'concrete', 'bark', 'leaves', 'leaf', 'hay', 'straw', 'reed']
 
+def catalog_leaves():
+    """葉の切り抜き素材の候補：ambientCG の Atlas（LeafSet など）と、Poly Haven の植物モデル"""
+    items = []
+    for q in ['leaf', 'leafset', 'foliage', 'branch', 'grass', 'plant']:
+        url = 'https://ambientcg.com/api/v2/full_json?' + urllib.parse.urlencode({'type': 'Atlas', 'q': q, 'limit': 100, 'include': 'imageData,tagData'})
+        try:
+            j = get_json(url)
+        except Exception as e:
+            print('ambientCG', q, e); continue
+        for a in j.get('foundAssets', []):
+            pi = a.get('previewImage') or {}
+            th = pi.get('128-PNG') or pi.get('256-PNG') or next(iter(pi.values()), None)
+            items.append({'src': 'acg', 'id': a.get('assetId'), 'name': a.get('displayName'), 'cats': a.get('displayCategory'), 'tags': a.get('tags'), 'thumb': th})
+    pm = get_json('https://api.polyhaven.com/assets?t=models')
+    for k, a in pm.items():
+        cats = [str(c).lower() for c in a.get('categories', [])]
+        if any(c in cats for c in ['plants', 'nature', 'vegetation', 'trees']):
+            items.append({'src': 'phm', 'id': k, 'name': a.get('name'), 'cats': a.get('categories'), 'tags': a.get('tags'),
+                          'thumb': a.get('thumbnail_url') or f'https://cdn.polyhaven.com/asset_img/thumbs/{k}.png?width=128&height=128'})
+    return items
+
 def catalog():
     from PIL import Image, ImageDraw
     out = os.path.join(ROOT, 'godot', 'tools', '_catalog')
     os.makedirs(out, exist_ok=True)
+    if os.environ.get('CATALOG') == 'leaves':
+        return _sheets(catalog_leaves(), out)
     items = []
     ph = get_json('https://api.polyhaven.com/assets?t=textures')
     for k, a in ph.items():
@@ -45,6 +68,10 @@ def catalog():
             th = pi.get('128-PNG') or pi.get('128-JPG-242424') or pi.get('256-PNG') or next(iter(pi.values()), None)
             items.append({'src': 'acg', 'id': a.get('assetId'), 'name': a.get('displayName'), 'cats': a.get('displayCategory'),
                           'tags': a.get('tags'), 'thumb': th})
+    _sheets(items, out, acg_raw)
+
+def _sheets(items, out, acg_raw=None):
+    from PIL import Image, ImageDraw
     seen = set(); uniq = []
     for it in items:
         key = (it['src'], it['id'])
