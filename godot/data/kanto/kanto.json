@@ -1,0 +1,20 @@
+{
+ "origin": [
+  36.01565,
+  139.81657
+ ],
+ "x0": -128000.0,
+ "z0": -128000.0,
+ "tile": 32000.0,
+ "cols": 7,
+ "rows": 8,
+ "dem_n": 1024,
+ "dem_zoom": 12,
+ "dem_source": "gsi",
+ "photo_px": 1024,
+ "photo_zoom": 12,
+ "has_photo": true,
+ "dem_step": 0.5,
+ "dem_encoding": "PNG LA8: v = L + 256*A, height_m = v*dem_step - 100",
+ "source": "国土地理院 地理院タイル（全国最新写真（シームレス）・標高タイル）を加工"
+}
