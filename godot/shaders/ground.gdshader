@@ -18,6 +18,8 @@ uniform vec2 photo_texel = vec2(0.000122, 0.000122);
 uniform float sharpen = 0.0;
 // 太陽の低さ（0＝高い、1＝地平線近く）。低いほど凹凸の陰影を強くし、林の木々の丸みも出す
 uniform float sun_low = 0.0;
+// 赤紫の色かぶりを引く強さ（0＝そのまま）
+uniform float magenta_cut = 0.8;
 
 varying vec3 world_pos;
 // 森の立体化（視差による樹冠の盛り上がり＋太陽側の樹冠が落とす影）。画質「高」以上。0 で無し
@@ -173,6 +175,11 @@ void fragment() {
 	} else {
 		c *= 1.0 + (g - 0.5) * 2.0 * grain_strength * fade;
 	}
+	// 冬の写真の赤紫の色かぶり（家並み・田の土が紫っぽく見える）：赤と青が両方とも緑より強い分だけ引く。
+	// 赤い屋根（青が弱い）・青い屋根（赤が弱い）はほとんど変わらない
+	float magenta = max(min(c.r, c.b) - c.g, 0.0);
+	c.rb -= magenta * magenta_cut;
+	c.g += magenta * magenta_cut * 0.15;
 	// 遠くの写真（冬の家並み）の赤紫がかった色みを遠景と同じように少し緑寄りに
 	c *= mix(vec3(1.0), vec3(0.96, 1.03, 0.88), smoothstep(800.0, 4000.0, dist));
 	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
