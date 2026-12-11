@@ -65,6 +65,50 @@
       "license": "CC0 1.0",
       "url": "https://polyhaven.com/a/japanese_zelkova_bark",
       "used_for": "樹皮（ケヤキ）"
+    },
+    "leaf_broad": {
+      "source": "ambientCG",
+      "id": "LeafSet024",
+      "authors": [
+        "ambientCG (Lennart Demes)"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=LeafSet024",
+      "used_for": "広葉樹の葉（1 枚ずつの写真を樹冠の形に並べて使う）"
+    },
+    "leaf_lance": {
+      "source": "ambientCG",
+      "id": "LeafSet013",
+      "authors": [
+        "ambientCG (Lennart Demes)"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=LeafSet013",
+      "used_for": "竹・細い葉の木の葉"
+    },
+    "conifer": {
+      "source": "Poly Haven",
+      "id": "fir_tree_01",
+      "name": "Fir Tree 01",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/fir_tree_01",
+      "used_for": "針葉樹の枝葉（候補の確認用）"
+    },
+    "conifer2": {
+      "source": "Poly Haven",
+      "id": "pine_tree_01",
+      "name": "Pine Tree 01",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/pine_tree_01",
+      "used_for": "針葉樹の枝葉（候補の確認用）"
     }
   }
 }
