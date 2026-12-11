@@ -107,6 +107,21 @@ def fetch():
     for name, w in WANT.items():
         res = w.get('res', '1k')
         maps = {}
+        if w['src'] == 'phm':
+            # Poly Haven のモデル：glTF に含まれるテクスチャのうち、名前が filter に合うものを作業用フォルダへ（中身を見て使う部分を選ぶ）
+            import re
+            info = get_json(f"https://api.polyhaven.com/info/{w['id']}")
+            files = get_json(f"https://api.polyhaven.com/files/{w['id']}")
+            inc = files['gltf'][res]['gltf'].get('include', {})
+            raw = os.path.join(ROOT, 'godot', 'tools', '_catalog', 'phm', w['id'])
+            os.makedirs(raw, exist_ok=True)
+            for path, f in inc.items():
+                if re.search(w.get('filter', '.'), path, re.I) and path.lower().endswith(('.jpg', '.png')):
+                    open(os.path.join(raw, os.path.basename(path)), 'wb').write(get(f['url']))
+                    print('raw', path)
+            credits[name] = {'source': 'Poly Haven', 'id': w['id'], 'name': info.get('name'), 'authors': list((info.get('authors') or {}).keys()),
+                             'license': 'CC0 1.0', 'url': f"https://polyhaven.com/a/{w['id']}", 'used_for': w.get('note', '')}
+            continue
         if w['src'] == 'ph':
             info = get_json(f"https://api.polyhaven.com/info/{w['id']}")
             files = get_json(f"https://api.polyhaven.com/files/{w['id']}")
@@ -119,7 +134,10 @@ def fetch():
             credits[name] = {'source': 'Poly Haven', 'id': w['id'], 'name': info.get('name'), 'authors': list((info.get('authors') or {}).keys()),
                              'license': 'CC0 1.0', 'url': f"https://polyhaven.com/a/{w['id']}"}
         else:
-            z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-JPG.zip")))
+            try:
+                z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-JPG.zip")))
+            except Exception:
+                z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-PNG.zip")))
             for nm in z.namelist():
                 low = nm.lower()
                 for kind, tag in [('albedo', '_color'), ('normal', '_normalgl'), ('rough', '_roughness'), ('ao', '_ambientocclusion'), ('alpha', '_opacity')]:
@@ -143,6 +161,11 @@ def fetch():
             im.save(p, quality=90) if ext == 'jpg' else im.save(p, optimize=True)
             print(p, im.size)
         credits[name]['used_for'] = w.get('note', '')
+    old = os.path.join(out, 'CREDITS.json')
+    if os.path.exists(old):   # 以前に取った素材の出典は残す
+        prev = json.load(open(old)).get('materials', {})
+        prev.update(credits)
+        credits = prev
     json.dump({'note': '近景の質感（すべて CC0 1.0。出典の表示義務は無いが記録しておく）', 'materials': credits},
               open(os.path.join(out, 'CREDITS.json'), 'w'), ensure_ascii=False, indent=2)
 
