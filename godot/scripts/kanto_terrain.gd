@@ -372,3 +372,11 @@ func _make_mesh(q: QNode) -> void:
 	mi.visible = false
 	add_child(mi)
 	q.mesh = mi
+
+
+# 終了時：裏で動いているメッシュ作りを待つ（途中で消すと落ちる）
+func _exit_tree() -> void:
+	for q in _all_nodes():
+		if q.task >= 0:
+			WorkerThreadPool.wait_for_task_completion(q.task)
+			q.task = -1

@@ -282,3 +282,11 @@ func _make_nodes(s: Vector2i, houses: PackedFloat32Array, trees: PackedFloat32Ar
 			root.add_child(mi)
 			total_trees += ids.size()
 	return root
+
+
+# 終了時：裏で動いている配置の計算を待つ（途中で消すと落ちる）
+func _exit_tree() -> void:
+	for k in cells:
+		if cells[k].task >= 0:
+			WorkerThreadPool.wait_for_task_completion(cells[k].task)
+			cells[k].task = -1
