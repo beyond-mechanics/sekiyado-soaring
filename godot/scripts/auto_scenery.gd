@@ -10,6 +10,7 @@ const NONE_KEY := Vector2i(-99999, -99999)
 
 var terrain: Terrain = null
 var stream: PhotoStream = null
+var buildings: GsiBuildings = null      # 実際の建物の形が取れているときは、家は置かない（木だけ）
 var tree_meshes: Array[Mesh] = []      # 広葉樹・針葉樹など（遠く用の軽い形）
 var tree_material: Material = null
 var house_mesh: ArrayMesh = null
@@ -192,6 +193,8 @@ func _generate(cell: Dictionary, s: Vector2i, r: Rect2, img: Image) -> void:
 				var kind := 2.0 if (lc == 10 and lum < 0.2) else float(int(_hash(gi, gj, 9 + s.y) * 4.0) % 4)
 				var tc := Color(0.38, 0.42, 0.2) if img == null else Color(col.r * 1.3, col.g * 1.4, col.b * 1.0)   # 既存の木（scenery）と同じ色の付け方
 				trees.append_array([x, y, z, sc, kind, tc.r, tc.g, tc.b])
+				continue
+			if buildings and buildings.active():
 				continue
 			# 家：市街地の分類で、写真が緑でも暗すぎもしない所（屋根）。間隔を空ける（格子 2 つに 1 つ）
 			if lc != 50 or (gi + gj) % 2 == 1:

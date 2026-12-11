@@ -11,9 +11,12 @@ class_name PhotoStream
 extends Node
 
 const BASE := "https://cyberjapandata.gsi.go.jp/xyz"
-const ZOOM := 15
-const SLOT := 1024.0          # 区画の 1 辺 [m]
-const PX := 256               # 区画の画素数（約 4 m/画素）
+const SLOT := 1024.0          # 区画の 1 辺 [m]（ズーム 15 の既定。家・建物の配置はこの区画の写真を使う）
+const PX := 256               # 区画の画素数
+# この取得の設定（既定はズーム 15・1 km 区画＝約 4 m/画素。機体のすぐ周りはズーム 16・512 m 区画＝約 2 m/画素の 2 段目を重ねる）
+var zoom := 15
+var slot := SLOT
+var prefix := "stream"
 const CACHE := "user://gsi_cache/"
 const WORKERS := 4
 const LAT0 := 36.01565
@@ -44,10 +47,13 @@ var slot_images := {}                   # 区画 → 切り出した写真（Ima
 const NONE := Vector2i(-99999, -99999)
 
 
-func setup(mat: ShaderMaterial, quality: int, rect: Rect2) -> void:
+func setup(mat: ShaderMaterial, quality: int, rect: Rect2, z := 15, k := -1, pre := "stream") -> void:
 	material = mat
 	region = rect
-	K = [8, 12, 16, 16][quality]
+	zoom = z
+	slot = SLOT * pow(2.0, 15 - z)
+	prefix = pre
+	K = [8, 12, 16, 16][quality] if k < 0 else k
 	var blank := Image.create(PX, PX, true, Image.FORMAT_RGB8)
 	blank.fill(Color(0.3, 0.3, 0.3))
 	var layers: Array[Image] = []
@@ -60,10 +66,10 @@ func setup(mat: ShaderMaterial, quality: int, rect: Rect2) -> void:
 	keys_img = Image.create(K, K, false, Image.FORMAT_RGF)
 	keys_img.fill(Color(-99999.0, -99999.0, 0.0))
 	keys_tex = ImageTexture.create_from_image(keys_img)
-	material.set_shader_parameter("stream_photo", tex)
-	material.set_shader_parameter("stream_keys", keys_tex)
-	material.set_shader_parameter("stream_info", Vector4(SLOT, 1.0 / SLOT, float(K), 0.0))
-	material.set_shader_parameter("stream_on", 1.0)
+	material.set_shader_parameter(prefix + "_photo", tex)
+	material.set_shader_parameter(prefix + "_keys", keys_tex)
+	material.set_shader_parameter(prefix + "_info", Vector4(slot, 1.0 / slot, float(K), 0.0))
+	material.set_shader_parameter(prefix + "_on", 1.0)
 	DirAccess.make_dir_recursive_absolute(CACHE)
 
 
@@ -73,7 +79,7 @@ var enabled := true
 func set_enabled(on: bool) -> void:
 	enabled = on
 	if material:
-		material.set_shader_parameter("stream_on", 1.0 if on else 0.0)
+		material.set_shader_parameter(prefix + "_on", 1.0 if on else 0.0)
 
 
 func _process(dt: float) -> void:
@@ -94,7 +100,7 @@ func _process(dt: float) -> void:
 
 # 機体（カメラ）の位置に合わせて、欲しい区画の一覧を作り直す
 func update_center(p: Vector3) -> void:
-	var c := Vector2i(floori(p.x / SLOT), floori(p.z / SLOT))
+	var c := Vector2i(floori(p.x / slot), floori(p.z / slot))
 	if c != _center:
 		_center = c
 		wanted.clear()
@@ -102,7 +108,7 @@ func update_center(p: Vector3) -> void:
 		for dz in range(-h, K - h):
 			for dx in range(-h, K - h):
 				var s := Vector2i(c.x + dx, c.y + dz)
-				var r := Rect2(s.x * SLOT, s.y * SLOT, SLOT, SLOT)
+				var r := Rect2(s.x * slot, s.y * slot, slot, slot)
 				if not region.intersects(r):
 					continue
 				if slot_key[_layer(s)] == s or busy.has(s):
@@ -131,10 +137,10 @@ static func merc(lat: float, lon: float, z: int) -> Vector2:
 
 # 区画 1 つ分：必要な地理院タイルを集めて切り出し、層に書き込む
 func _load_slot(s: Vector2i) -> void:
-	var x0 := s.x * SLOT
-	var z0 := s.y * SLOT
-	var p0 := merc(LAT0 - z0 / M_LAT, LON0 + x0 / M_LON, ZOOM)                 # 北西の角
-	var p1 := merc(LAT0 - (z0 + SLOT) / M_LAT, LON0 + (x0 + SLOT) / M_LON, ZOOM) # 南東の角
+	var x0 := s.x * slot
+	var z0 := s.y * slot
+	var p0 := merc(LAT0 - z0 / M_LAT, LON0 + x0 / M_LON, zoom)                 # 北西の角
+	var p1 := merc(LAT0 - (z0 + slot) / M_LAT, LON0 + (x0 + slot) / M_LON, zoom) # 南東の角
 	var t0 := Vector2i(floori(p0.x / 256.0), floori(p0.y / 256.0))
 	var t1 := Vector2i(floori((p1.x - 0.001) / 256.0), floori((p1.y - 0.001) / 256.0))
 	var mosaic := Image.create((t1.x - t0.x + 1) * 256, (t1.y - t0.y + 1) * 256, false, Image.FORMAT_RGB8)
@@ -197,12 +203,12 @@ func _tile(x: int, y: int) -> Image:
 
 var _tile_pending := {}
 func _tile_load(x: int, y: int) -> Image:
-	var path := CACHE + "%d_%d_%d.jpg" % [ZOOM, x, y]
+	var path := CACHE + "%d_%d_%d.jpg" % [zoom, x, y]
 	var body := PackedByteArray()
 	if FileAccess.file_exists(path):
 		body = FileAccess.get_file_as_bytes(path)
 	elif not offline:
-		body = await _download("%s/seamlessphoto/%d/%d/%d.jpg" % [base_url, ZOOM, x, y])
+		body = await _download("%s/seamlessphoto/%d/%d/%d.jpg" % [base_url, zoom, x, y])
 		if body.size() > 0:
 			var f := FileAccess.open(path, FileAccess.WRITE)
 			if f:

@@ -13,6 +13,7 @@ var tree_material: ShaderMaterial
 var water_material: ShaderMaterial
 var reed_materials: Array[ShaderMaterial] = []
 var info := {}
+var building_material: ShaderMaterial = null   # 窓付きの建物の材質（gsi_buildings.gd も使う）
 var proto_meshes := {}   # 樹木などの形（名前 → Mesh）。auto_scenery.gd が 8 km 四方の外の木にも使う
 
 
@@ -97,6 +98,8 @@ func _building_material(windows: Texture2D) -> ShaderMaterial:
 	sm.set_shader_parameter("wall_n", _bld_tex.wall_normal)
 	sm.set_shader_parameter("windows", windows)
 	sm.set_shader_parameter("use_windows", 1.0 if windows else 0.0)
+	if windows and building_material == null:
+		building_material = sm
 	return sm
 
 

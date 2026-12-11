@@ -4,7 +4,8 @@
   https://maps.gsi.go.jp/development/ichiran.html
   航空写真は霞を減らすため色調補正（レベル補正）しています。樹木の位置は航空写真の色から自動推定した近似です。
   関東一円と富士山の範囲は標高タイル（DEM10B 由来、ズーム 12）と写真（ズーム 12）を同梱し（`data/kanto/`）、
-  機体の周りの写真（ズーム 15）は飛行中にアプリが取得してパソコンに保存します。8 km 四方の外の家・木は、航空写真の色と土地被覆から自動で置いた近似で、実際の建物とは一致しません。
+  機体の周りの写真（ズーム 15・16）と建物の形（最適化ベクトルタイル optimal_bvmap-v1 の建築物）は、飛行中にアプリが取得してパソコンに保存します。
+  建物の高さはデータに無いため、種類（普通・堅ろう・高層）と面積から推定した近似です。通信できないときの家と、8 km 四方の外の木は、航空写真の色と土地被覆から自動で置いた近似です。
 - **Terrain Tiles**（Mapzen / AWS Open Data、terrarium 形式）：遠景（約300km四方）の標高に使用。
   元データの出典：SRTM、GMTED2010、ETOPO1 ほか。https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - **ESA WorldCover 10 m 2021 v200**（CC BY 4.0、AWS Open Data）：遠景（約300km四方）の土地被覆（森・畑・市街地・水面など）に使用。

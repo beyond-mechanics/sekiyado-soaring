@@ -19,7 +19,9 @@ var terrain: Terrain
 var scenery: Scenery
 var grass: GrassField
 var photo_stream: PhotoStream = null
+var photo_stream2: PhotoStream = null   # 機体のすぐ周りの約 2 m/画素（画質「標準」以上）
 var auto_scenery: AutoScenery = null
+var gsi_buildings: GsiBuildings = null
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -102,15 +104,39 @@ func _ready() -> void:
 		photo_stream.setup(terrain.far_material, int(settings.quality), terrain.kanto.rect())
 		photo_stream.set_enabled(bool(settings.get("stream", true)))
 		add_child(photo_stream)
+		if int(settings.quality) >= 1:
+			photo_stream2 = PhotoStream.new()
+			photo_stream2.name = "PhotoStream2"
+			photo_stream2.base_url = photo_stream.base_url
+			photo_stream2.setup(terrain.far_material, int(settings.quality), terrain.kanto.rect(), 16, 6 if int(settings.quality) == 1 else 8, "stream2")
+			photo_stream2.set_enabled(bool(settings.get("stream", true)))
+			add_child(photo_stream2)
 	scenery = Scenery.new()
 	scenery.name = "Scenery"
 	scenery.build(settings.quality)
 	add_child(scenery)
 	# 8 km 四方の外の家と木（関東の範囲、航空写真と土地被覆から自動で置く）
+	if terrain.kanto and not shot_args.has("nobldg"):
+		# 8 km 四方の外の建物：国土地理院のベクトルタイルから実際の形で（飛行中に取得）
+		gsi_buildings = GsiBuildings.new()
+		gsi_buildings.name = "GsiBuildings"
+		if shot_args.has("stream-base"):
+			gsi_buildings.base_url = shot_args["stream-base"]
+		var bmat: Material = scenery.building_material
+		if bmat == null:
+			# 画質「軽量」：窓や質感なしの頂点色だけ
+			var sm := StandardMaterial3D.new()
+			sm.vertex_color_use_as_albedo = true
+			sm.roughness = 0.85
+			bmat = sm
+		gsi_buildings.setup(terrain, photo_stream, bmat, int(settings.quality))
+		gsi_buildings.set_enabled(bool(settings.get("stream", true)))
+		add_child(gsi_buildings)
 	if terrain.kanto and not shot_args.has("noauto"):
 		auto_scenery = AutoScenery.new()
 		auto_scenery.name = "AutoScenery"
 		auto_scenery.setup(terrain, photo_stream, scenery, int(settings.quality))
+		auto_scenery.buildings = gsi_buildings
 		add_child(auto_scenery)
 	grass = GrassField.new()
 	grass.name = "Grass"
@@ -884,7 +910,7 @@ func _build_ui() -> void:
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
-	_option(grid, "stream", "8 km より外の航空写真", {true: "飛びながらネットから取得（約 4 m/画素）", false: "同梱のみ（約 31 m/画素、通信なし）"})
+	_option(grid, "stream", "8 km より外の写真・建物", {true: "飛びながらネットから取得（写真 約 2〜4 m/画素・建物の形）", false: "同梱のみ（写真 約 31 m/画素、建物は自動配置、通信なし）"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
@@ -895,6 +921,10 @@ func _build_ui() -> void:
 		_apply_quality()
 		if photo_stream:
 			photo_stream.set_enabled(bool(settings.stream))
+		if photo_stream2:
+			photo_stream2.set_enabled(bool(settings.stream))
+		if gsi_buildings:
+			gsi_buildings.set_enabled(bool(settings.stream))
 		reset_flight(true))
 	box.add_child(start)
 	# 高解像度の航空写真（国土地理院のタイルをこのアプリが取得して保存。初回だけ、1〜3 分）
@@ -1056,7 +1086,9 @@ func _screenshot_tick(dt: float) -> void:
 		if terrain.kanto:
 			terrain.kanto.print_stats()
 		if photo_stream:
-			print("photo stream slots loaded: ", photo_stream.loaded_count)
+			print("photo stream slots loaded: ", photo_stream.loaded_count, " z16: ", photo_stream2.loaded_count if photo_stream2 else -1)
+		if gsi_buildings:
+			print("gsi buildings=", gsi_buildings.total)
 		if auto_scenery:
 			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
 		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
