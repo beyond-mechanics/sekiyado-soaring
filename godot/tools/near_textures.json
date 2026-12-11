@@ -1,5 +1,5 @@
 {
-  "note": "近景の写真素材（すべて CC0）。fetch_near_textures.py が godot/data/near/<名前>_<albedo|normal>.jpg に保存する。取得は差分だけ（既存の素材は残る）。前回分：grass=acg Grass004, dry=ph withered_grass, field=ph farm_soil, roof=ph grey_roof_tiles, wall=ph grey_plaster, bark=ph japanese_zelkova_bark",
+  "note": "近景の写真素材（すべて CC0）。fetch_near_textures.py が godot/data/near/<名前>_<albedo|normal>.jpg に保存する。取得は差分だけ（既存の素材は残る）。前回分（取得済み）：grass=acg Grass004, dry=ph withered_grass, field=ph farm_soil, roof=ph grey_roof_tiles, wall=ph grey_plaster, bark=ph japanese_zelkova_bark",
   "materials": {
     "leaf_broad": {
       "src": "acg",
@@ -18,18 +18,6 @@
         "alpha"
       ],
       "note": "竹・細い葉の木の葉"
-    },
-    "conifer": {
-      "src": "phm",
-      "id": "fir_tree_01",
-      "filter": "leaf|branch|needle|twig|bark",
-      "note": "針葉樹の枝葉（候補の確認用）"
-    },
-    "conifer2": {
-      "src": "phm",
-      "id": "pine_tree_01",
-      "filter": "leaf|branch|needle|twig",
-      "note": "針葉樹の枝葉（候補の確認用）"
     }
   }
 }

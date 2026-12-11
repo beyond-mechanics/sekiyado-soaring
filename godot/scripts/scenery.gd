@@ -218,7 +218,9 @@ func _fix_instanced(mesh: Mesh) -> void:
 				# ヨシ・ススキ：葉の板と同じ切り抜き＋風揺れ（全体にインスタンスの色を掛ける）
 				var sm := ShaderMaterial.new()
 				sm.shader = load("res://shaders/tree.gdshader")
-				sm.set_shader_parameter("atlas", bm.albedo_texture)
+				# 株の絵を描き直したもの（tools/make_leaf_atlas.py：先の細い葉＋穂、枯れ草の写真のむら。根元が細い扇形で遠くで四角く見えない）
+				var rt: Texture2D = load("res://data/near/reed_atlas.png") if ResourceLoader.exists("res://data/near/reed_atlas.png") else bm.albedo_texture
+				sm.set_shader_parameter("atlas", rt)
 				sm.set_shader_parameter("leaf_limit", 1.01)
 				# ヨシは細い葉の線なので、遠くで不透明度を持ち上げすぎると株の板がそのまま四角い塊に見える
 				sm.set_shader_parameter("mip_alpha", 0.12)
@@ -243,6 +245,9 @@ func _make_tree_material(tree_meshes: Array) -> ShaderMaterial:
 			break
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://shaders/tree.gdshader")
+	# 葉を写真の葉（ambientCG LeafSet、CC0）で描き直した絵があればそれを使う（tools/make_leaf_atlas.py。UV は同じ）
+	if ResourceLoader.exists("res://data/near/tree_atlas.png"):
+		tex = load("res://data/near/tree_atlas.png")
 	sm.set_shader_parameter("atlas", tex)
 	if ResourceLoader.exists("res://data/near/bark_albedo.jpg"):
 		sm.set_shader_parameter("bark", load("res://data/near/bark_albedo.jpg"))

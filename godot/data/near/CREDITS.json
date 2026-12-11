@@ -85,30 +85,6 @@
       "license": "CC0 1.0",
       "url": "https://ambientcg.com/view?id=LeafSet013",
       "used_for": "竹・細い葉の木の葉"
-    },
-    "conifer": {
-      "source": "Poly Haven",
-      "id": "fir_tree_01",
-      "name": "Fir Tree 01",
-      "authors": [
-        "Rob Tuytel",
-        "Rico Cilliers"
-      ],
-      "license": "CC0 1.0",
-      "url": "https://polyhaven.com/a/fir_tree_01",
-      "used_for": "針葉樹の枝葉（候補の確認用）"
-    },
-    "conifer2": {
-      "source": "Poly Haven",
-      "id": "pine_tree_01",
-      "name": "Pine Tree 01",
-      "authors": [
-        "Rob Tuytel",
-        "Rico Cilliers"
-      ],
-      "license": "CC0 1.0",
-      "url": "https://polyhaven.com/a/pine_tree_01",
-      "used_for": "針葉樹の枝葉（候補の確認用）"
     }
   }
 }

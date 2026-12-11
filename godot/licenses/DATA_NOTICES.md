@@ -34,3 +34,7 @@ Poly Haven（https://polyhaven.com）の CC0 素材を 1K に縮小して同梱�
 - 勾配屋根の瓦（色は航空写真のまま、模様と凹凸だけ）：Poly Haven `grey_roof_tiles`（Rob Tuytel、CC0 1.0）https://polyhaven.com/a/grey_roof_tiles
 - 外壁のモルタル（色は元のまま、むらと凹凸だけ）：Poly Haven `grey_plaster`（Rob Tuytel、CC0 1.0）https://polyhaven.com/a/grey_plaster
 - 樹皮（ケヤキ）：Poly Haven `japanese_zelkova_bark`（Charlotte Baglioni、CC0 1.0）https://polyhaven.com/a/japanese_zelkova_bark
+- 広葉樹の葉（1 枚ずつの写真を樹冠の形に並べ直して tree_atlas.png に）：ambientCG `LeafSet024`（ambientCG (Lennart Demes)、CC0 1.0）https://ambientcg.com/view?id=LeafSet024
+- 竹・細い葉：ambientCG `LeafSet013`（ambientCG (Lennart Demes)、CC0 1.0）https://ambientcg.com/view?id=LeafSet013
+
+ヨシ・ススキの株の絵（reed_atlas.png）は自前で描き、明暗のむらに上の枯れ草（withered_grass）を使っています。
