@@ -34,10 +34,12 @@ var outer_h := PackedInt32Array()
 const FAR_BLEND := 6000.0   # 遠景の外周 6 km で最遠景の標高へなめらかにつなぐ
 # 関東一円と富士山の詳細地形（約 31 m の標高と航空写真、kanto_terrain.gd）。無ければ null
 var kanto: KantoTerrain = null
+var far_material: ShaderMaterial = null
 const KANTO_BLEND := 4000.0   # 関東の範囲の外周 4 km で遠景の標高へなめらかにつなぐ
 # 土地被覆
 var landcover := {}
 var lc_mid: Image = null
+var lc_far: Image = null
 
 var field_elevation := 0.0
 var materials: Array[ShaderMaterial] = []
@@ -109,6 +111,9 @@ func load_data() -> void:
 		lc_mid = (load(DATA + "landcover_mid.png") as Texture2D).get_image()
 		if lc_mid.is_compressed():
 			lc_mid.decompress()
+		lc_far = (load(DATA + "landcover_far.png") as Texture2D).get_image()
+		if lc_far.is_compressed():
+			lc_far.decompress()
 	field_elevation = height(0.0, 0.0)
 
 
@@ -184,6 +189,21 @@ func landcover_class(x: float, z: float) -> int:
 	return int(round(lc_mid.get_pixel(i, j).r * 255.0))
 
 
+# 土地被覆の分類（50 km 四方の外は約 150 m 格子の遠景用で）。範囲外は -1
+func landcover_class_any(x: float, z: float) -> int:
+	var c := landcover_class(x, z)
+	if c >= 0 or lc_far == null:
+		return c
+	var g: Dictionary = landcover.grids.far
+	var N := int(g.N)
+	var half: float = g.half
+	var i := int(floorf((x + half) / (2.0 * half / N)))
+	var j := int(floorf((z + half) / (2.0 * half / N)))
+	if i < 0 or j < 0 or i >= N or j >= N:
+		return -1
+	return int(round(lc_far.get_pixel(i, j).r * 255.0))
+
+
 # 雲の影マップを地面のシェーダーへ渡す
 func set_cloud_shadow(tex: Texture2D, rect: Vector3) -> void:
 	for m in materials:
@@ -243,6 +263,7 @@ func build(quality: int) -> void:
 			step = 4 if quality == 0 else 2   # 関東の外側（100 km 以上先）だけなので粗くてよい
 		var segs := far_n / step
 		var m := ShaderMaterial.new()
+		far_material = m
 		m.shader = load("res://shaders/far.gdshader")
 		materials.append(m)
 		# アプリの中で取得した約 50 km 四方の写真（hires_photo.gd）があれば、その範囲は写真で描く

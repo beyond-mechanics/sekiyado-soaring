@@ -13,6 +13,7 @@ var tree_material: ShaderMaterial
 var water_material: ShaderMaterial
 var reed_materials: Array[ShaderMaterial] = []
 var info := {}
+var proto_meshes := {}   # 樹木などの形（名前 → Mesh）。auto_scenery.gd が 8 km 四方の外の木にも使う
 
 
 func build(quality: int) -> void:
@@ -137,6 +138,7 @@ func _build_instances(quality: int) -> void:
 	var meshes := {}
 	for n in protos.find_children("*", "MeshInstance3D", true, false):
 		meshes[String(n.name)] = (n as MeshInstance3D).mesh
+	proto_meshes = meshes
 	var bin := FileAccess.get_file_as_bytes(DIR + "instances.bin")
 	var near_range: float = [700.0, 1100.0, 1500.0, 2000.0][quality]
 	var tree_range: float = [2200.0, 3500.0, 5000.0, 7000.0][quality]

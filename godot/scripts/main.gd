@@ -11,13 +11,15 @@ const MODES := {
 
 var settings := {
 	"aircraft": "glider", "mode": "winch", "wind_dir": 0.0, "wind_speed": 3.0, "thermals": 1.0, "thermal_mode": "natural",
-	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1,
+	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true,
 }
 const SETTINGS_FILE := "user://settings.json"
 
 var terrain: Terrain
 var scenery: Scenery
 var grass: GrassField
+var photo_stream: PhotoStream = null
+var auto_scenery: AutoScenery = null
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -91,10 +93,25 @@ func _ready() -> void:
 	terrain.build(settings.quality)
 	add_child(terrain)
 	height = terrain.height
+	# 機体の周りの高解像度の航空写真（関東の範囲、飛行中に国土地理院から取得してキャッシュ）
+	if terrain.kanto and terrain.far_material:
+		photo_stream = PhotoStream.new()
+		photo_stream.name = "PhotoStream"
+		if shot_args.has("stream-base"):
+			photo_stream.base_url = shot_args["stream-base"]
+		photo_stream.setup(terrain.far_material, int(settings.quality), terrain.kanto.rect())
+		photo_stream.set_enabled(bool(settings.get("stream", true)))
+		add_child(photo_stream)
 	scenery = Scenery.new()
 	scenery.name = "Scenery"
 	scenery.build(settings.quality)
 	add_child(scenery)
+	# 8 km 四方の外の家と木（関東の範囲、航空写真と土地被覆から自動で置く）
+	if terrain.kanto and not shot_args.has("noauto"):
+		auto_scenery = AutoScenery.new()
+		auto_scenery.name = "AutoScenery"
+		auto_scenery.setup(terrain, photo_stream, scenery, int(settings.quality))
+		add_child(auto_scenery)
 	grass = GrassField.new()
 	grass.name = "Grass"
 	grass.setup(terrain)
@@ -867,6 +884,7 @@ func _build_ui() -> void:
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
+	_option(grid, "stream", "8 km より外の航空写真", {true: "飛びながらネットから取得（約 4 m/画素）", false: "同梱のみ（約 31 m/画素、通信なし）"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
@@ -875,6 +893,8 @@ func _build_ui() -> void:
 		if _relaunch_if_needed():
 			return
 		_apply_quality()
+		if photo_stream:
+			photo_stream.set_enabled(bool(settings.stream))
 		reset_flight(true))
 	box.add_child(start)
 	# 高解像度の航空写真（国土地理院のタイルをこのアプリが取得して保存。初回だけ、1〜3 分）
@@ -900,7 +920,7 @@ func _build_ui() -> void:
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
 	var credit := Label.new()
-	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、国交省 PLATEAU、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
+	credit.text = "地図：国土地理院（航空写真・DEM5A・DEM10B）、© OpenStreetMap contributors（ODbL）、国交省 PLATEAU、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)
@@ -1035,5 +1055,9 @@ func _screenshot_tick(dt: float) -> void:
 			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
 		if terrain.kanto:
 			terrain.kanto.print_stats()
+		if photo_stream:
+			print("photo stream slots loaded: ", photo_stream.loaded_count)
+		if auto_scenery:
+			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
 		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()

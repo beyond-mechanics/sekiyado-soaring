@@ -63,6 +63,13 @@ uniform vec2 kanto_dim = vec2(7.0, 8.0);                                 // タ�
 uniform float kanto_on = 0.0;
 uniform float kanto_gain = 0.88;
 
+// 機体の周りの高解像度の航空写真（約 4 m/画素、photo_stream.gd が飛行中に取得）。1 km 四方の区画が 1 層、
+// 区画 (ix, iz) は層 (ix mod K) + (iz mod K)·K。stream_keys はその層に今入っている区画の (ix, iz)
+uniform sampler2DArray stream_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D stream_keys : filter_nearest, repeat_disable;
+uniform vec4 stream_info = vec4(1024.0, 0.0009765625, 16.0, 0.0);   // 区画の幅、1/幅、K
+uniform float stream_on = 0.0;
+
 // 近景の航空写真（photo_grade・霞の補正後）と明るさをそろえる倍率
 uniform float grade = 1.6;
 
@@ -163,6 +170,28 @@ void fragment() {
 			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 			col = mix(col, c * mid_gain, f);
+		}
+	}
+	if (stream_on > 0.5) {
+		vec2 g = p * stream_info.y;
+		vec2 sc = floor(g);
+		float K = stream_info.z;
+		vec2 slot = mod(sc, K);
+		vec2 key = texelFetch(stream_keys, ivec2(slot), 0).rg;
+		if (abs(key.x - sc.x) < 0.5 && abs(key.y - sc.y) < 0.5) {
+			vec3 suv = vec3(g - sc, slot.y * K + slot.x);
+			vec3 c = textureGrad(stream_photo, suv, dFdx(g), dFdy(g)).rgb;
+			if (kanto_low.r >= 0.0) {
+				// 撮影時期の違う写真がつぎはぎに見えないよう、大まかな色は関東の写真（霞の補正済み）に合わせる
+				vec3 sl = textureLod(stream_photo, suv, 6.5).rgb;
+				c *= clamp((kanto_low + 0.02) / (sl + 0.02), vec3(0.5), vec3(2.0));
+			}
+			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
+			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
+			// 取得している範囲（機体の周り K 区画）の外周 1.5 区画で、関東・50 km 四方の写真へなめらかに移る
+			vec2 d = abs(p - CAMERA_POSITION_WORLD.xz) * stream_info.y;
+			float f = 1.0 - smoothstep(K * 0.5 - 2.0, K * 0.5 - 0.5, max(d.x, d.y));
+			col = mix(col, c * kanto_gain, f);
 		}
 	}
 	// 水面：分類が水域の所（最遠景では海抜 0 m の所）に空の映り込みと太陽のきらめき
