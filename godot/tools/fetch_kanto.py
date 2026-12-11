@@ -1,5 +1,5 @@
 # 関東一円と富士山（東西約 224 km × 南北約 256 km）の航空写真と標高を取得し、32 km 四方のタイルに分けて godot/data/kanto/ に置く。
-#   写真：地理院タイル「全国最新写真（シームレス）」ズーム 12（約 31 m/画素）→ photo_C_R.jpg（1024 画素四方）
+#   写真：地理院タイル「全国最新写真（シームレス）」ズーム 12（約 31 m/画素）→ kanto_photo.jpg（タイルを並べたアトラス、各 1024 画素四方）
 #   標高：地理院タイル「標高タイル（dem_png）」ズーム 12（DEM10B から、約 31 m 間隔）→ dem_C_R.bin（中身は PNG、(N+1)² 点）
 # 標高 PNG は 2 チャンネル（L=下位バイト、A=上位バイト）の 16 ビット値 v で、標高 = v × dem_step − 100 m（既定 0.5 m 刻み）。
 # Godot は PNG を C++ で読めるので速く、PNG の行フィルタで差分圧縮もかかる。拡張子を .bin にして画像として取り込まれないようにする。
@@ -167,16 +167,20 @@ if not args.no_photo:
     hi = np.percentile(sub, 99.5, axis=0)
     print('  霞の補正', lo, hi, flush=True)
     P = args.photo_px
+    # 1 枚のアトラス（横 cols × 縦 rows 枚、各 P 画素四方）にまとめる。Godot では Texture2DArray として取り込み（VRAM 圧縮＋ミップマップ）、
+    # 遠景のシェーダーが 1 回の描画で全タイルを読めるようにする
+    atlas = Image.new('RGB', (cols * P, rows * P))
     for c, r in want:
         xs = X0 + c * TILE + TILE * (np.arange(P) + 0.5) / P
         zs = Z0 + r * TILE + TILE * (np.arange(P) + 0.5) / P
         X, Zg = np.meshgrid(xs, zs)
         rgb = ph.sample(X, Zg)
         rgb = np.clip((rgb - lo) * 255.0 / np.maximum(hi - lo, 1.0), 0, 255).astype(np.uint8)
-        path = os.path.join(OUT, f'photo_{c}_{r}.jpg')
-        Image.fromarray(rgb, 'RGB').save(path, quality=85)
-        photo_bytes += os.path.getsize(path)
-    print(f'写真 {len(want)} タイル、計 {photo_bytes / 1e6:.1f} MB', flush=True)
+        atlas.paste(Image.fromarray(rgb, 'RGB'), (c * P, r * P))
+    path = os.path.join(OUT, 'kanto_photo.jpg')
+    atlas.save(path, quality=85)
+    photo_bytes = os.path.getsize(path)
+    print(f'写真 {cols}×{rows} タイル（{atlas.width}×{atlas.height} 画素）、{photo_bytes / 1e6:.1f} MB', flush=True)
 
 json.dump({
     'origin': [LAT0, LON0], 'x0': X0, 'z0': Z0, 'tile': TILE, 'cols': cols, 'rows': rows,
