@@ -32,6 +32,9 @@ var outer_n := 0
 var outer_half := 0.0
 var outer_h := PackedInt32Array()
 const FAR_BLEND := 6000.0   # 遠景の外周 6 km で最遠景の標高へなめらかにつなぐ
+# 関東一円と富士山の詳細地形（約 31 m の標高と航空写真、kanto_terrain.gd）。無ければ null
+var kanto: KantoTerrain = null
+const KANTO_BLEND := 4000.0   # 関東の範囲の外周 4 km で遠景の標高へなめらかにつなぐ
 # 土地被覆
 var landcover := {}
 var lc_mid: Image = null
@@ -95,6 +98,11 @@ func load_data() -> void:
 		outer_h.resize(cnt)
 		for i in cnt:
 			outer_h[i] = ob.decode_s16(16 + i * 2)
+	if KantoTerrain.available():
+		kanto = KantoTerrain.new()
+		kanto.name = "関東"
+		if not kanto.load_data():
+			kanto = null
 	var lc = _json("landcover.json")
 	if lc is Dictionary:
 		landcover = lc
@@ -127,6 +135,18 @@ static func _grid_sample(h: PackedInt32Array, N: int, half: float, x: float, z: 
 
 
 func _far_sample(x: float, z: float) -> float:
+	if kanto:
+		var kh := kanto.height(x, z)
+		if not is_nan(kh):
+			var r := kanto.rect()
+			var edge := minf(minf(x - r.position.x, r.end.x - x), minf(z - r.position.y, r.end.y - z))
+			if edge >= KANTO_BLEND:
+				return kh
+			return lerpf(_far_sample_coarse(x, z), kh, edge / KANTO_BLEND)
+	return _far_sample_coarse(x, z)
+
+
+func _far_sample_coarse(x: float, z: float) -> float:
 	if far_n == 0:
 		return field_elevation
 	var edge := far_half - maxf(absf(x), absf(z))
@@ -219,6 +239,8 @@ func build(quality: int) -> void:
 	# 遠景（300 km 四方、8 km 四方はくり抜く）
 	if far_n > 0:
 		var step := 3 if quality == 0 else (2 if quality == 1 else 1)   # 画質「高」以上は約 390 m 間隔（筑波山などの形がなめらかに）
+		if kanto:
+			step = 4 if quality == 0 else 2   # 関東の外側（100 km 以上先）だけなので粗くてよい
 		var segs := far_n / step
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/far.gdshader")
@@ -251,9 +273,22 @@ func build(quality: int) -> void:
 			for c in pal:
 				var col: Array = pal[c].color
 				m.set_shader_parameter("c" + str(c), Color8(int(col[0]), int(col[1]), int(col[2])).srgb_to_linear())
-		var mi := _grid_mesh("遠景", -far_half, -far_half, 2.0 * far_half, 2.0 * far_half, segs, segs, m, Rect2(wxmin + 60.0, wzmin + 60.0, wsize - 120.0, wsize - 120.0), true)
+		var far_hole := Rect2(wxmin + 60.0, wzmin + 60.0, wsize - 120.0, wsize - 120.0)
+		var far_lower := Rect2()
+		var far_drop := 3.0
+		if kanto:
+			# 関東の範囲は kanto_terrain.gd が細かく描くので、遠景はその外側だけ（重なる縁は関東の地形の下に潜らせる）
+			far_hole = kanto.rect().grow(-1500.0)
+			far_lower = kanto.rect()
+			far_drop = 30.0
+			_setup_kanto_material(m)
+		var mi := _grid_mesh("遠景", -far_half, -far_half, 2.0 * far_half, 2.0 * far_half, segs, segs, m, far_hole, true, far_lower, far_drop)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		if kanto:
+			kanto.setup(self, m, quality)
+			add_child(kanto)
+			kanto.prime(Vector3(0.0, field_elevation + 300.0, 0.0))
 		# 最遠景（約 800 km 四方、遠景はくり抜く。重なる縁は遠景の下に潜らせる）
 		if outer_n > 0:
 			m.set_shader_parameter("outer_on", 1.0)
@@ -262,6 +297,21 @@ func build(quality: int) -> void:
 			var oi := _grid_mesh("最遠景", -outer_half, -outer_half, 2.0 * outer_half, 2.0 * outer_half, osegs, osegs, m, inner.grow(-3000.0), true, inner, 40.0)
 			oi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(oi)
+
+
+# 関東の航空写真（Texture2DArray、タイルごとに 1 層）を遠景のシェーダーへ
+func _setup_kanto_material(m: ShaderMaterial) -> void:
+	var path := KantoTerrain.DIR + "kanto_photo.jpg"
+	if not ResourceLoader.exists(path):
+		return
+	var arr: TextureLayered = load(path)
+	if arr == null or arr.get_layers() != kanto.cols * kanto.rows:
+		push_warning("関東の写真の層の数が合いません")
+		return
+	m.set_shader_parameter("kanto_photo", arr)
+	m.set_shader_parameter("kanto_grid", Vector4(kanto.x0, kanto.z0, 1.0 / kanto.tile, 0.0))
+	m.set_shader_parameter("kanto_dim", Vector2(kanto.cols, kanto.rows))
+	m.set_shader_parameter("kanto_on", 1.0)
 
 
 # 格子状のメッシュ。hole の中に収まる三角形は作らない。far=true なら遠景（8 km 四方の縁を少し下げて重なりを隠す）

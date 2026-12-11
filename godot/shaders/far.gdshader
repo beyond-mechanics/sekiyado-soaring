@@ -56,6 +56,13 @@ uniform vec3 photo_lo = vec3(0.0);
 uniform vec3 photo_hi = vec3(1.0);
 uniform vec3 photo_grade = vec3(1.08, 1.0, 1.0);
 
+// 関東一円と富士山の航空写真（約 31 m/画素、32 km 四方のタイルごとに 1 層。kanto_terrain.gd・tools/fetch_kanto.py）
+uniform sampler2DArray kanto_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec4 kanto_grid = vec4(-128000.0, -128000.0, 0.00003125, 0.0);   // 左上 x, z、1/タイルの幅
+uniform vec2 kanto_dim = vec2(7.0, 8.0);                                 // タイルの列数・行数
+uniform float kanto_on = 0.0;
+uniform float kanto_gain = 0.88;
+
 // 近景の航空写真（photo_grade・霞の補正後）と明るさをそろえる倍率
 uniform float grade = 1.6;
 
@@ -127,12 +134,32 @@ void fragment() {
 	col *= grade;
 	// 冬の写真・分類色の赤紫がかった色みを、近くの写真に合わせて少し緑寄りに
 	col *= vec3(0.96, 1.03, 0.86);
+	vec3 kanto_low = vec3(-1.0);   // 関東の写真を約 700 m にぼかした色（50 km 四方の写真の色合わせに使う）
+	if (kanto_on > 0.5) {
+		vec2 g = (p - kanto_grid.xy) * kanto_grid.z;
+		if (g.x > 0.0 && g.y > 0.0 && g.x < kanto_dim.x && g.y < kanto_dim.y) {
+			vec2 cell = floor(g);
+			vec3 kuv = vec3(g - cell, cell.y * kanto_dim.x + cell.x);
+			// タイルの境目でミップマップの段がとばないよう、微分は連続な g から渡す
+			vec3 c = textureGrad(kanto_photo, kuv, dFdx(g), dFdy(g)).rgb;
+			kanto_low = textureLod(kanto_photo, kuv, 4.5).rgb;
+			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
+			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
+			float edge = min(min(g.x, kanto_dim.x - g.x), min(g.y, kanto_dim.y - g.y)) / kanto_grid.z;
+			col = mix(col, c * kanto_gain, smoothstep(0.0, 4000.0, edge));   // 外周 4 km で土地被覆の色へつなぐ
+		}
+	}
 	if (mid_on > 0.5) {
 		vec2 uv = (p - mid_rect.xy) * mid_rect.z;
 		vec2 e = min(uv, 1.0 - uv);
 		float f = smoothstep(0.0, 0.06, min(e.x, e.y));   // 外周 3 km で土地被覆の色へつなぐ
 		if (f > 0.0) {
 			vec3 c = clamp((texture(mid_photo, uv).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+			if (kanto_low.r >= 0.0) {
+				// 50 km 四方の写真（冬の撮影で青紫がかる）の大まかな色を、関東の写真の同じ所の色に合わせる（細部は 50 km 四方の写真のまま）
+				vec3 ml = clamp((textureLod(mid_photo, uv, 5.5).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+				c *= clamp((kanto_low + 0.02) / (ml + 0.02), vec3(0.5), vec3(2.0));
+			}
 			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 			col = mix(col, c * mid_gain, f);

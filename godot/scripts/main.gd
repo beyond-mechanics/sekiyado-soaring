@@ -471,7 +471,11 @@ func _physics_process(dt: float) -> void:
 		var td: Dictionary = s.touchdown
 		if -td.vs > 3.5 or absf(td.bank) > 0.35 or Vector2(s.vx, s.vz).length() < 1.0:
 			_evaluate()
-	if Vector2(s.x, s.z).length() > 40000.0:
+	# 関東の詳細地形があれば関東一円と富士山まで飛べる（範囲の外周 3 km は遠景へつなぐ帯なので手前で終える）
+	if terrain.kanto:
+		if not terrain.kanto.rect().grow(-3000.0).has_point(Vector2(s.x, s.z)):
+			_finish("再現エリアの外へ", "関東の再現範囲（富士山・日光・銚子・房総の先まで）の外に出ました。")
+	elif Vector2(s.x, s.z).length() > 40000.0:
 		_finish("再現エリアの外へ", "滑空場から 40 km 以上離れました。")
 
 
@@ -744,7 +748,7 @@ func _update_hud() -> void:
 	bar = ("▲" if vario >= 0.0 else "▼").repeat(n)
 	var lines := PackedStringArray([
 		"速度  %3d km/h   トリム %d km/h" % [roundi((s.airspeed if tow != null and tow.attached else s.ias) * 3.6), roundi(s.trim * 3.6)],
-		"高度  %4d m（対地）  %4d m（標高）" % [roundi(agl), roundi(s.y)],
+		"高度  %4d m（対地）  %4d m（標高）" % [roundi(agl), roundi(s.y + (s.x * s.x + s.z * s.z) / (2.0 * Terrain.R_EARTH))],   # 地球の丸みで下げた分を戻して海抜に
 		"昇降  %+.1f m/s  %s" % [vario, bar],
 		"バンク %+3d°  機首方位 %03d°" % [roundi(rad_to_deg(s.bank)), posmod(roundi(rad_to_deg(s.heading)), 360)],
 	])
@@ -980,6 +984,8 @@ func _apply_quality() -> void:
 			m.set_shader_parameter("relief", 0.0)
 		if shot_args.has("noforest"):
 			m.set_shader_parameter("forest_steps", 0)
+		if shot_args.has("nomid"):
+			m.set_shader_parameter("mid_on", 0.0)   # 画面確認用：50 km 四方の写真を使わず関東の写真で描く
 	grass.set_quality(0 if shot_args.has("nograss") else q)
 	grass.sync_params(terrain.materials[0], Vector2.ZERO if atmo == null else Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	_apply_golden()
@@ -1027,5 +1033,7 @@ func _screenshot_tick(dt: float) -> void:
 		img.save_png(shot_args.shot)
 		if shot_args.has("rec-test"):
 			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
+		if terrain.kanto:
+			terrain.kanto.print_stats()
 		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()

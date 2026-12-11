@@ -132,6 +132,19 @@ class Mosaic:
         return (g(j, i) * (1 - fu) + g(j, i + 1) * fu) * (1 - fv) + (g(j + 1, i) * (1 - fu) + g(j + 1, i + 1) * fu) * fv
 
 
+SEA = (28, 44, 58)
+
+
+def valid_at(m, x, z):
+    """写真のタイルがあった所か（最寄りの画素で判定）"""
+    lat = LAT0 - z / M_LAT
+    lon = LON0 + x / M_LON
+    px, py = merc(lat, lon, m.z)
+    i = np.clip(np.round(px - m.tx0 * 256 - 0.5).astype(np.int64), 0, m.valid.shape[1] - 1)
+    j = np.clip(np.round(py - m.ty0 * 256 - 0.5).astype(np.int64), 0, m.valid.shape[0] - 1)
+    return m.valid[j, i]
+
+
 cols = int(round((X1 - X0) / TILE))
 rows = int(round((Z1 - Z0) / TILE))
 want = [(c, r) for r in range(rows) for c in range(cols) if args.only is None or f'{c}_{r}' in args.only]
@@ -159,8 +172,6 @@ photo_bytes = 0
 if not args.no_photo:
     ph = Mosaic('photo', args.photo_zoom)
     valid = ph.valid
-    # 写真の無い所（沖合）は、海の色で埋める（遠景のシェーダーが水面として描き直す）
-    ph.a[~valid] = (38, 52, 62)
     # 霞の除去（チャンネルごとに 0.5〜99.5 % を 0〜255 へ。fetch_gsi_mid.py と同じ考え方、範囲全体で 1 組）
     sub = ph.a[::8, ::8][valid[::8, ::8]].astype(np.float32)
     lo = np.percentile(sub, 0.5, axis=0)
@@ -175,8 +186,11 @@ if not args.no_photo:
         zs = Z0 + r * TILE + TILE * (np.arange(P) + 0.5) / P
         X, Zg = np.meshgrid(xs, zs)
         rgb = ph.sample(X, Zg)
-        rgb = np.clip((rgb - lo) * 255.0 / np.maximum(hi - lo, 1.0), 0, 255).astype(np.uint8)
-        atlas.paste(Image.fromarray(rgb, 'RGB'), (c * P, r * P))
+        rgb = np.clip((rgb - lo) * 255.0 / np.maximum(hi - lo, 1.0), 0, 255)
+        # 写真の無い所（沖合）は、海の色で埋める（遠景のシェーダーが水面として描き直す）
+        ok = valid_at(ph, X, Zg)
+        rgb[~ok] = SEA
+        atlas.paste(Image.fromarray(rgb.astype(np.uint8), 'RGB'), (c * P, r * P))
     path = os.path.join(OUT, 'kanto_photo.jpg')
     atlas.save(path, quality=85)
     photo_bytes = os.path.getsize(path)
