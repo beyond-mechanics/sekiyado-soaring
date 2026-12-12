@@ -15,9 +15,14 @@ var reed_materials: Array[ShaderMaterial] = []
 var info := {}
 var building_material: ShaderMaterial = null   # 窓付きの建物の材質（gsi_buildings.gd も使う）
 var proto_meshes := {}   # 樹木などの形（名前 → Mesh）。auto_scenery.gd が 8 km 四方の外の木にも使う
+# 撮影・確認用：--bare=0..1 で葉を落とした木の割合を日付によらず決める（負なら今日の日付から）
+var args_season := -1.0
 
 
 func build(quality: int) -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--bare="):
+			args_season = float(a.substr(7))
 	var f := FileAccess.open(DIR + "instances.json", FileAccess.READ)
 	if f == null:
 		push_warning("景観データがありません（node godot/tools/bake_scenery.mjs）")
@@ -153,17 +158,22 @@ func _build_instances(quality: int) -> void:
 	tree_material = _make_tree_material(tree_meshes)
 	var off := 0
 	var total := 0
+	var data := {}
 	for p in info.protos:
 		var count := int(p.count)
-		var mats := bin.slice(off, off + count * 48).to_float32_array()
-		off += count * 48
-		var cols := bin.slice(off, off + count * 12).to_float32_array()
-		off += count * 12
+		data[p.name] = [bin.slice(off, off + count * 48).to_float32_array(), bin.slice(off + count * 48, off + count * 60).to_float32_array()]
+		off += count * 60
+	_apply_season(data)
+	for p in info.protos:
+		var count := int(p.count)
+		var mats: PackedFloat32Array = data[p.name][0]
+		var cols: PackedFloat32Array = data[p.name][1]
 		var mesh: Mesh = meshes.get(p.name)
 		if mesh == null:
 			continue
 		var lod := String(p.lod)
 		var is_tree := lod == "near" or lod == "far"
+		var is_bare: bool = String(p.name) in BARE and float(tree_material.get_shader_parameter("twig_on")) > 0.5
 		# 1 km 四方ごとに分ける
 		var cells := {}
 		for i in count:
@@ -187,7 +197,7 @@ func _build_instances(quality: int) -> void:
 				var a := i * 12
 				var t := Transform3D(Basis(Vector3(mats[a], mats[a + 1], mats[a + 2]), Vector3(mats[a + 3], mats[a + 4], mats[a + 5]), Vector3(mats[a + 6], mats[a + 7], mats[a + 8])), Vector3(mats[a + 9], mats[a + 10], mats[a + 11]))
 				mm.set_instance_transform(k, t)
-				mm.set_instance_color(k, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]))
+				mm.set_instance_color(k, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2], 0.5 if is_bare else 1.0))
 			var mmi := MultiMeshInstance3D.new()
 			mmi.multimesh = mm
 			mmi.name = "%s_%d_%d" % [p.name, key.x, key.y]
@@ -213,6 +223,81 @@ func _build_instances(quality: int) -> void:
 	info.instances = total
 
 
+# 季節：落葉樹のうち葉を落とした木の割合を、焼いた日（bake_scenery.mjs を動かした日）ではなく今日の日付で決め直す。
+# 広葉樹（葉のある形）と裸木の置き場所を 1 本ずつ入れ替える（形の高さはどちらも 1 に正規化してあり、位置・大きさはそのまま）。
+# 関宿の 12 月の実写（2026-12）では土手沿いのケヤキ・ヤナギはほぼすべて葉を落としていた
+const BROAD := ["proto_0", "proto_1"]   # trees.js の broad（near・far）
+const BARE := ["proto_2", "proto_3"]    # trees.js の bare（near・far）
+
+static func bare_fraction(month: int, day: int) -> float:
+	var d := float(month - 1) + float(day) / 31.0   # 0 = 1 月初め
+	if d < 3.0:
+		return 0.85   # 1〜3 月：常緑の広葉樹（カシ・シイ）だけ葉がある
+	if d < 4.0:
+		return 0.85 * (4.0 - d)   # 4 月に芽吹く
+	if d < 10.3:
+		return 0.0
+	if d < 11.5:
+		return 0.85 * (d - 10.3) / 1.2   # 11 月上旬〜12 月中旬に落葉
+	return 0.85
+
+
+func _apply_season(data: Dictionary) -> void:
+	for n in BROAD + BARE:
+		if not data.has(n):
+			return
+	var d := Time.get_date_dict_from_system()
+	var f := bare_fraction(d.month, d.day)
+	if args_season >= 0.0:
+		f = args_season
+	# 広葉樹の色（葉が出る木に使う）：紅葉していない緑の個体から
+	var greens := PackedFloat32Array()
+	var bc: PackedFloat32Array = data[BROAD[0]][1]
+	for i in bc.size() / 3:
+		if bc[i * 3 + 1] > bc[i * 3] * 1.02:
+			greens.append_array([bc[i * 3], bc[i * 3 + 1], bc[i * 3 + 2]])
+	if greens.is_empty():
+		greens = PackedFloat32Array([0.32, 0.42, 0.16])
+	var out := {}
+	for k in 2:   # 0 = near、1 = far（同じ並び）
+		var all_m := PackedFloat32Array()
+		var all_c := PackedFloat32Array()
+		for n in [BROAD[k], BARE[k]]:
+			all_m.append_array(data[n][0])
+			all_c.append_array(data[n][1])
+		var bm := PackedFloat32Array()
+		var bcol := PackedFloat32Array()
+		var nm := PackedFloat32Array()
+		var ncol := PackedFloat32Array()
+		var was_bare_from := (data[BROAD[k]][1] as PackedFloat32Array).size() / 3
+		for i in all_m.size() / 12:
+			var x := all_m[i * 12 + 9]
+			var z := all_m[i * 12 + 11]
+			var h := fposmod(sin(x * 12.9898 + z * 78.233) * 43758.5453, 1.0)
+			var m := all_m.slice(i * 12, i * 12 + 12)
+			var c := all_c.slice(i * 3, i * 3 + 3)
+			if h < f:
+				if i < was_bare_from:
+					# 葉のあった木を裸木に：残った枯れ葉の色（trees.js の treeLook('bare')）
+					var r := fposmod(h * 7.31, 1.0)
+					var col := Color.from_hsv(0.07 + r * 0.04, 0.45 + r * 0.15, 0.36 + r * 0.08)
+					c = PackedFloat32Array([col.r, col.g, col.b])
+				nm.append_array(m)
+				ncol.append_array(c)
+			else:
+				if i >= was_bare_from:
+					var g := (i * 7919) % (greens.size() / 3)
+					c = greens.slice(g * 3, g * 3 + 3)
+				bm.append_array(m)
+				bcol.append_array(c)
+		out[BROAD[k]] = [bm, bcol]
+		out[BARE[k]] = [nm, ncol]
+	for p in info.protos:
+		if out.has(p.name):
+			data[p.name] = out[p.name]
+			p.count = (out[p.name][1] as PackedFloat32Array).size() / 3
+
+
 # 木以外（ヨシ・滑走路の目印など）：インスタンスの色を使い、透明部分は切り抜く
 func _fix_instanced(mesh: Mesh) -> void:
 	for i in mesh.get_surface_count():
@@ -223,7 +308,9 @@ func _fix_instanced(mesh: Mesh) -> void:
 				# ヨシ・ススキ：葉の板と同じ切り抜き＋風揺れ（全体にインスタンスの色を掛ける）
 				var sm := ShaderMaterial.new()
 				sm.shader = load("res://shaders/tree.gdshader")
-				sm.set_shader_parameter("atlas", bm.albedo_texture)
+				# 株の絵を描き直したもの（tools/make_leaf_atlas.py：先の細い葉＋穂、枯れ草の写真のむら。根元が細い扇形で遠くで四角く見えない）
+				var rt: Texture2D = load("res://data/near/reed_atlas.png") if ResourceLoader.exists("res://data/near/reed_atlas.png") else bm.albedo_texture
+				sm.set_shader_parameter("atlas", rt)
 				sm.set_shader_parameter("leaf_limit", 1.01)
 				# ヨシは細い葉の線なので、遠くで不透明度を持ち上げすぎると株の板がそのまま四角い塊に見える
 				sm.set_shader_parameter("mip_alpha", 0.12)
@@ -248,7 +335,13 @@ func _make_tree_material(tree_meshes: Array) -> ShaderMaterial:
 			break
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://shaders/tree.gdshader")
+	# 葉を写真の葉（ambientCG LeafSet、CC0）で描き直した絵があればそれを使う（tools/make_leaf_atlas.py。UV は同じ）
+	if ResourceLoader.exists("res://data/near/tree_atlas.png"):
+		tex = load("res://data/near/tree_atlas.png")
 	sm.set_shader_parameter("atlas", tex)
+	if ResourceLoader.exists("res://data/near/twig_atlas.png"):
+		sm.set_shader_parameter("twig", load("res://data/near/twig_atlas.png"))
+		sm.set_shader_parameter("twig_on", 1.0)
 	if ResourceLoader.exists("res://data/near/bark_albedo.jpg"):
 		sm.set_shader_parameter("bark", load("res://data/near/bark_albedo.jpg"))
 		sm.set_shader_parameter("bark_on", 1.0)

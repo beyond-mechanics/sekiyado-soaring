@@ -18,6 +18,8 @@ uniform vec2 photo_texel = vec2(0.000122, 0.000122);
 uniform float sharpen = 0.0;
 // 太陽の低さ（0＝高い、1＝地平線近く）。低いほど凹凸の陰影を強くし、林の木々の丸みも出す
 uniform float sun_low = 0.0;
+// 赤紫の色かぶりを引く強さ（0＝そのまま）
+uniform float magenta_cut = 0.8;
 
 varying vec3 world_pos;
 // 森の立体化（視差による樹冠の盛り上がり＋太陽側の樹冠が落とす影）。画質「高」以上。0 で無し
@@ -68,6 +70,9 @@ uniform sampler2D pbr_asphalt_n : hint_normal, filter_linear_mipmap_anisotropic,
 uniform sampler2D pbr_mask : filter_linear_mipmap, repeat_disable;   // R＝舗装、G＝土、B＝芝
 uniform vec4 pbr_mask_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float pbr_mask_on = 0.0;
+// 滑走路の芝刈りの縞：x, y = 滑走路の向きの sin, cos、z, w = 縞を付ける範囲の半分の長さ・幅 [m]
+uniform vec4 mow_rwy = vec4(0.0, 1.0, 0.0, 0.0);
+uniform float mow_on = 0.0;
 
 // 素材の色を平均色で割って「明るさ・色のゆらぎ」だけにする。
 // 平均色はいちばん小さいミップマップから取る（描画方式によって sRGB の扱いが違っても、サンプルと同じ色空間になる）
@@ -162,6 +167,23 @@ void fragment() {
 			+ (pbr_dry_on > 0.5 ? pbr_detail(pbr_dry, p / 21.0) * wD : vec3(wD));
 		vec3 det3 = pbr_detail(pbr_grass, p * vec2(0.0161, 0.0187) + 0.37) * (wG + wD) + vec3(wS + wA);
 		c *= mix(vec3(1.0), det * mix(vec3(1.0), det2, 0.5) * mix(vec3(1.0), det3, 0.35), pf * mix(0.6, 0.85, near_k));
+		if (mow_on > 0.5) {
+			// 芝刈り機の往復で、刈った向きの違う帯（幅 約 2.4 m）が明るい・暗いを繰り返す。
+			// 帯は少し蛇行し、帯の明暗の強さも場所でむらがある。縞が画素より細くなる遠くでは消す（ちらつかない）
+			float along = p.x * mow_rwy.x - p.y * mow_rwy.y;
+			float cross = p.x * mow_rwy.y + p.y * mow_rwy.x;
+			float inside = (1.0 - smoothstep(mow_rwy.z - 40.0, mow_rwy.z, abs(along))) * (1.0 - smoothstep(mow_rwy.w - 8.0, mow_rwy.w, abs(cross)));
+			if (inside > 0.001) {
+				float wob = (texture(grain, vec2(along * 0.004, cross * 0.01)).r - 0.5) * 1.6;
+				float u = (cross + wob) / 2.4;
+				float aa = fwidth(u);
+				float band = smoothstep(-0.4 - aa, 0.4 + aa, sin(u * 3.14159) * 0.5) * 2.0 - 1.0;
+				band *= 1.0 - smoothstep(0.25, 0.6, aa);
+				float vary = 0.6 + 0.8 * texture(grain, vec2(along, cross) * 0.006).r;
+				float k = band * vary * inside * (wG + wD) * pf;
+				c *= 1.0 + vec3(0.06, 0.05, 0.02) * k;
+			}
+		}
 		float lum = dot(c, vec3(0.299, 0.587, 0.114));
 		c = max(mix(vec3(lum), c, 1.0 + 0.3 * wG * pf), 0.0);
 		// 凹凸：接線空間の xy を世界の x・z の傾きとして足す（地面はほぼ水平）
@@ -173,6 +195,11 @@ void fragment() {
 	} else {
 		c *= 1.0 + (g - 0.5) * 2.0 * grain_strength * fade;
 	}
+	// 冬の写真の赤紫の色かぶり（家並み・田の土が紫っぽく見える）：赤と青が両方とも緑より強い分だけ引く。
+	// 赤い屋根（青が弱い）・青い屋根（赤が弱い）はほとんど変わらない
+	float magenta = max(min(c.r, c.b) - c.g, 0.0);
+	c.rb -= magenta * magenta_cut;
+	c.g += magenta * magenta_cut * 0.15;
 	// 遠くの写真（冬の家並み）の赤紫がかった色みを遠景と同じように少し緑寄りに
 	c *= mix(vec3(1.0), vec3(0.96, 1.03, 0.88), smoothstep(800.0, 4000.0, dist));
 	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);

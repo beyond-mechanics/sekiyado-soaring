@@ -21,10 +21,33 @@ def get_json(url):
 KEYS = ['grass', 'lawn', 'meadow', 'ground', 'soil', 'mud', 'dirt', 'field', 'farm', 'asphalt', 'road', 'gravel',
         'roof', 'tile', 'plaster', 'stucco', 'wall', 'facade', 'siding', 'concrete', 'bark', 'leaves', 'leaf', 'hay', 'straw', 'reed']
 
+def catalog_leaves():
+    """葉の切り抜き素材の候補：ambientCG の Atlas（LeafSet など）と、Poly Haven の植物モデル"""
+    items = []
+    for q in ['leaf', 'leafset', 'foliage', 'branch', 'grass', 'plant']:
+        url = 'https://ambientcg.com/api/v2/full_json?' + urllib.parse.urlencode({'type': 'Atlas', 'q': q, 'limit': 100, 'include': 'imageData,tagData'})
+        try:
+            j = get_json(url)
+        except Exception as e:
+            print('ambientCG', q, e); continue
+        for a in j.get('foundAssets', []):
+            pi = a.get('previewImage') or {}
+            th = pi.get('128-PNG') or pi.get('256-PNG') or next(iter(pi.values()), None)
+            items.append({'src': 'acg', 'id': a.get('assetId'), 'name': a.get('displayName'), 'cats': a.get('displayCategory'), 'tags': a.get('tags'), 'thumb': th})
+    pm = get_json('https://api.polyhaven.com/assets?t=models')
+    for k, a in pm.items():
+        cats = [str(c).lower() for c in a.get('categories', [])]
+        if any(c in cats for c in ['plants', 'nature', 'vegetation', 'trees']):
+            items.append({'src': 'phm', 'id': k, 'name': a.get('name'), 'cats': a.get('categories'), 'tags': a.get('tags'),
+                          'thumb': a.get('thumbnail_url') or f'https://cdn.polyhaven.com/asset_img/thumbs/{k}.png?width=128&height=128'})
+    return items
+
 def catalog():
     from PIL import Image, ImageDraw
     out = os.path.join(ROOT, 'godot', 'tools', '_catalog')
     os.makedirs(out, exist_ok=True)
+    if os.environ.get('CATALOG') == 'leaves':
+        return _sheets(catalog_leaves(), out)
     items = []
     ph = get_json('https://api.polyhaven.com/assets?t=textures')
     for k, a in ph.items():
@@ -45,6 +68,10 @@ def catalog():
             th = pi.get('128-PNG') or pi.get('128-JPG-242424') or pi.get('256-PNG') or next(iter(pi.values()), None)
             items.append({'src': 'acg', 'id': a.get('assetId'), 'name': a.get('displayName'), 'cats': a.get('displayCategory'),
                           'tags': a.get('tags'), 'thumb': th})
+    _sheets(items, out, acg_raw)
+
+def _sheets(items, out, acg_raw=None):
+    from PIL import Image, ImageDraw
     seen = set(); uniq = []
     for it in items:
         key = (it['src'], it['id'])
@@ -80,6 +107,21 @@ def fetch():
     for name, w in WANT.items():
         res = w.get('res', '1k')
         maps = {}
+        if w['src'] == 'phm':
+            # Poly Haven のモデル：glTF に含まれるテクスチャのうち、名前が filter に合うものを作業用フォルダへ（中身を見て使う部分を選ぶ）
+            import re
+            info = get_json(f"https://api.polyhaven.com/info/{w['id']}")
+            files = get_json(f"https://api.polyhaven.com/files/{w['id']}")
+            inc = files['gltf'][res]['gltf'].get('include', {})
+            raw = os.path.join(ROOT, 'godot', 'tools', '_catalog', 'phm', w['id'])
+            os.makedirs(raw, exist_ok=True)
+            for path, f in inc.items():
+                if re.search(w.get('filter', '.'), path, re.I) and path.lower().endswith(('.jpg', '.png')):
+                    open(os.path.join(raw, os.path.basename(path)), 'wb').write(get(f['url']))
+                    print('raw', path)
+            credits[name] = {'source': 'Poly Haven', 'id': w['id'], 'name': info.get('name'), 'authors': list((info.get('authors') or {}).keys()),
+                             'license': 'CC0 1.0', 'url': f"https://polyhaven.com/a/{w['id']}", 'used_for': w.get('note', '')}
+            continue
         if w['src'] == 'ph':
             info = get_json(f"https://api.polyhaven.com/info/{w['id']}")
             files = get_json(f"https://api.polyhaven.com/files/{w['id']}")
@@ -92,7 +134,10 @@ def fetch():
             credits[name] = {'source': 'Poly Haven', 'id': w['id'], 'name': info.get('name'), 'authors': list((info.get('authors') or {}).keys()),
                              'license': 'CC0 1.0', 'url': f"https://polyhaven.com/a/{w['id']}"}
         else:
-            z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-JPG.zip")))
+            try:
+                z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-JPG.zip")))
+            except Exception:
+                z = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={w['id']}_{res.upper()}-PNG.zip")))
             for nm in z.namelist():
                 low = nm.lower()
                 for kind, tag in [('albedo', '_color'), ('normal', '_normalgl'), ('rough', '_roughness'), ('ao', '_ambientocclusion'), ('alpha', '_opacity')]:
@@ -116,6 +161,11 @@ def fetch():
             im.save(p, quality=90) if ext == 'jpg' else im.save(p, optimize=True)
             print(p, im.size)
         credits[name]['used_for'] = w.get('note', '')
+    old = os.path.join(out, 'CREDITS.json')
+    if os.path.exists(old):   # 以前に取った素材の出典は残す
+        prev = json.load(open(old)).get('materials', {})
+        prev.update(credits)
+        credits = prev
     json.dump({'note': '近景の質感（すべて CC0 1.0。出典の表示義務は無いが記録しておく）', 'materials': credits},
               open(os.path.join(out, 'CREDITS.json'), 'w'), ensure_ascii=False, indent=2)
 

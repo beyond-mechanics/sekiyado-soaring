@@ -6,14 +6,20 @@ render_mode cull_disabled, diffuse_burley, specular_disabled;
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D bark : source_color, filter_linear_mipmap, repeat_enable;   // 樹皮の写真素材（ケヤキ、Poly Haven CC0）。幹の明るさのむらだけ使う
 uniform float bark_on = 0.0;
+// 冬の裸木の樹冠（細い枝先の扇形の絵、tools/make_leaf_atlas.py twigs）。インスタンスの色の a < 0.75 が裸木（scenery.gd）。
+// 裸木の葉の板（左 1/4 の広葉樹の領域）は葉の代わりにこの絵を貼る
+uniform sampler2D twig : source_color, filter_linear_mipmap, repeat_disable;
+uniform float twig_on = 0.0;
 uniform vec2 wind = vec2(0.0);   // 風の向き×風速 [m/s]（ワールド座標 x, z）
 uniform float leaf_limit = 0.75;
 uniform float mip_alpha = 0.45;   // 縮小 1 段ごとに不透明度を何倍持ち上げるか // テクスチャの u がこれより左を「葉」とみなす（ヨシは全体が葉なので 1.01）
 
 varying float leaf;
+varying float bare;
 
 void vertex() {
 	leaf = step(UV.x, leaf_limit);
+	bare = twig_on * step(COLOR.a, 0.75) * step(UV.x, 0.25);
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float h = max(0.0, VERTEX.y);                       // 形は高さ 1 に正規化されている
 	float sway = sin(TIME * 0.9 + wpos.x * 0.05 + wpos.z * 0.04) * 0.5 + 0.5;
@@ -28,6 +34,11 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(atlas, UV);
 	ALBEDO = t.rgb * mix(vec3(1.0), COLOR.rgb, leaf);
+	if (bare > 0.5) {
+		// 枝の絵：個体差は明るさだけ（インスタンスの色は残った枯れ葉の茶色）
+		t = texture(twig, vec2(UV.x * 4.0, UV.y));
+		ALBEDO = t.rgb * (0.8 + 0.5 * dot(COLOR.rgb, vec3(0.333)));
+	}
 	if (bark_on > 0.5 && leaf < 0.5) {
 		vec3 b = texture(bark, UV * vec2(6.0, 3.0)).rgb / (textureLod(bark, vec2(0.5), 12.0).rgb + 1e-3);
 		ALBEDO *= mix(vec3(1.0), vec3(dot(b, vec3(0.333))), 0.75 * (1.0 - smoothstep(30.0, 150.0, length(VERTEX))));
