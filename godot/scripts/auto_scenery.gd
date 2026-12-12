@@ -12,7 +12,9 @@ var terrain: Terrain = null
 var stream: PhotoStream = null
 var buildings: GsiBuildings = null      # 実際の建物の形が取れているときは、家は置かない（木だけ）
 var tree_meshes: Array[Mesh] = []      # 広葉樹・針葉樹など（遠く用の軽い形）
-var tree_material: Material = null
+var tree_material: ShaderMaterial = null
+var bare := 0.0          # 葉を落とした落葉樹の割合（季節）
+var twig := false        # 裸木に枝の絵を貼る材質か
 var house_mesh: ArrayMesh = null
 var house_material: ShaderMaterial = null
 var radius := 2500.0
@@ -37,6 +39,10 @@ func setup(t: Terrain, ps: PhotoStream, sc: Scenery, quality: int) -> void:
 			if sc.proto_meshes.has(n):
 				tree_meshes.append(sc.proto_meshes[n])
 		tree_material = sc.tree_material
+		var d := Time.get_date_dict_from_system()
+		bare = Scenery.bare_fraction(d.month, d.day) if sc.args_season < 0.0 else sc.args_season
+		var tw: Variant = tree_material.get_shader_parameter("twig_on") if tree_material else null
+		twig = tw != null and float(tw) > 0.5
 	house_mesh = _make_house_mesh()
 	house_material = ShaderMaterial.new()
 	house_material.shader = load("res://shaders/auto_house.gdshader")
@@ -160,7 +166,7 @@ static func _hash(x: int, z: int, k: int) -> float:
 # 置き場所を決める（別スレッド）
 func _generate(cell: Dictionary, s: Vector2i, r: Rect2, img: Image) -> void:
 	var houses := PackedFloat32Array()   # x, y, z, yaw, w, d, h, wall rgb, roof rgb
-	var trees := PackedFloat32Array()    # x, y, z, scale, kind, r, g, b
+	var trees := PackedFloat32Array()    # x, y, z, scale, kind, r, g, b, a
 	var step := 9.0 / sqrt(density)
 	var n := int(CELL / step)
 	var ipx := float(img.get_width()) / CELL if img else 0.0
@@ -190,9 +196,17 @@ func _generate(cell: Dictionary, s: Vector2i, r: Rect2, img: Image) -> void:
 			if treeish and roll < (0.75 if lc == 10 else 0.5) * density:
 				var y := terrain.height(x, z) - 1.0
 				var sc := 9.0 + 9.0 * _hash(gi, gj, 7 + s.x)
-				var kind := 2.0 if (lc == 10 and lum < 0.2) else float(int(_hash(gi, gj, 9 + s.y) * 4.0) % 4)
+				# 形：0 広葉樹・1 裸木（冬）・2 針葉樹（暗い樹林）・3 そのほか。落葉の割合は 8 km 四方の中の木と同じ（scenery.gd の季節）
+				var kh := _hash(gi, gj, 9 + s.y)
+				var kind := 2.0 if (lc == 10 and lum < 0.2) else (3.0 if kh < 0.15 else (1.0 if _hash(gi, gj, 19 + s.x) < bare else 0.0))
 				var tc := Color(0.38, 0.42, 0.2) if img == null else Color(col.r * 1.3, col.g * 1.4, col.b * 1.0)   # 既存の木（scenery）と同じ色の付け方
-				trees.append_array([x, y, z, sc, kind, tc.r, tc.g, tc.b])
+				var ta := 1.0
+				if kind == 1.0:
+					# 残った枯れ葉の色（scenery.gd と同じ）。a = 0.5 は「裸木」の印で、tree.gdshader が枝の絵を貼る
+					var rr := _hash(gi, gj, 23)
+					tc = Color.from_hsv(0.07 + rr * 0.04, 0.45 + rr * 0.15, 0.36 + rr * 0.08)
+					ta = 0.5 if twig else 1.0
+				trees.append_array([x, y, z, sc, kind, tc.r, tc.g, tc.b, ta])
 				continue
 			if buildings and buildings.active():
 				continue
@@ -258,9 +272,9 @@ func _make_nodes(s: Vector2i, houses: PackedFloat32Array, trees: PackedFloat32Ar
 		total_houses += nh
 	if not tree_meshes.is_empty():
 		var by_kind := {}
-		var nt := trees.size() / 8
+		var nt := trees.size() / 9
 		for i in nt:
-			var kd := mini(int(trees[i * 8 + 4]), tree_meshes.size() - 1)
+			var kd := mini(int(trees[i * 9 + 4]), tree_meshes.size() - 1)
 			if not by_kind.has(kd):
 				by_kind[kd] = PackedInt32Array()
 			by_kind[kd].append(i)
@@ -272,11 +286,11 @@ func _make_nodes(s: Vector2i, houses: PackedFloat32Array, trees: PackedFloat32Ar
 			mm.mesh = tree_meshes[kd]
 			mm.instance_count = ids.size()
 			for k in ids.size():
-				var a := ids[k] * 8
+				var a := ids[k] * 9
 				var sc := trees[a + 3]
 				var b := Basis(Vector3.UP, _hash(int(trees[a]), int(trees[a + 2]), 5) * TAU).scaled(Vector3(sc * 0.8, sc, sc * 0.8))
 				mm.set_instance_transform(k, Transform3D(b, Vector3(trees[a], trees[a + 1], trees[a + 2])))
-				mm.set_instance_color(k, Color(trees[a + 5], trees[a + 6], trees[a + 7]))
+				mm.set_instance_color(k, Color(trees[a + 5], trees[a + 6], trees[a + 7], trees[a + 8]))
 			var mi := MultiMeshInstance3D.new()
 			mi.multimesh = mm
 			if tree_material:
