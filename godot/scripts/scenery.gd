@@ -168,6 +168,7 @@ func _build_instances(quality: int) -> void:
 			continue
 		var lod := String(p.lod)
 		var is_tree := lod == "near" or lod == "far"
+		var is_bare: bool = String(p.name) in BARE and float(tree_material.get_shader_parameter("twig_on")) > 0.5
 		# 1 km 四方ごとに分ける
 		var cells := {}
 		for i in count:
@@ -191,7 +192,7 @@ func _build_instances(quality: int) -> void:
 				var a := i * 12
 				var t := Transform3D(Basis(Vector3(mats[a], mats[a + 1], mats[a + 2]), Vector3(mats[a + 3], mats[a + 4], mats[a + 5]), Vector3(mats[a + 6], mats[a + 7], mats[a + 8])), Vector3(mats[a + 9], mats[a + 10], mats[a + 11]))
 				mm.set_instance_transform(k, t)
-				mm.set_instance_color(k, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]))
+				mm.set_instance_color(k, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2], 0.5 if is_bare else 1.0))
 			var mmi := MultiMeshInstance3D.new()
 			mmi.multimesh = mm
 			mmi.name = "%s_%d_%d" % [p.name, key.x, key.y]
@@ -333,6 +334,9 @@ func _make_tree_material(tree_meshes: Array) -> ShaderMaterial:
 	if ResourceLoader.exists("res://data/near/tree_atlas.png"):
 		tex = load("res://data/near/tree_atlas.png")
 	sm.set_shader_parameter("atlas", tex)
+	if ResourceLoader.exists("res://data/near/twig_atlas.png"):
+		sm.set_shader_parameter("twig", load("res://data/near/twig_atlas.png"))
+		sm.set_shader_parameter("twig_on", 1.0)
 	if ResourceLoader.exists("res://data/near/bark_albedo.jpg"):
 		sm.set_shader_parameter("bark", load("res://data/near/bark_albedo.jpg"))
 		sm.set_shader_parameter("bark_on", 1.0)
