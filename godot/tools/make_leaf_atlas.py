@@ -8,7 +8,7 @@ data/near/tree_atlas.png（2 倍の解像度）を作る。形（切り抜きの
 """
 import math, os, random
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, '..', 'data')
@@ -166,6 +166,46 @@ def reeds():
     print('saved', p)
 
 
+def twigs():
+    """冬の裸木の樹冠：細い枝先が扇形に広がる絵（data/near/twig_atlas.png、512×512、上が梢・下が幹の付け根）。
+    遠くでは細い線がミップで平均され、実物のような灰褐色の「枝の霞」になる。色は灰褐色（ケヤキ・ヤナギの冬の枝）"""
+    S = 1024
+    rng = random.Random(5)
+    img = Image.new('RGBA', (S, S), (96, 84, 74, 0))
+    d = ImageDraw.Draw(img)
+
+    def branch(x, y, ang, L, w, depth):
+        if depth == 0 or L < 6:
+            return
+        # 少し曲がりながら伸びる
+        n = 4
+        px, py = x, y
+        for k in range(n):
+            a = ang + rng.gauss(0, 0.12)
+            nx = px + math.cos(a) * L / n
+            ny = py - math.sin(a) * L / n
+            l = rng.uniform(0.85, 1.15)
+            c = (int(92 * l), int(80 * l), int(70 * l), 255)
+            d.line([(px, py), (nx, ny)], fill=c, width=max(1, int(round(w))))
+            px, py = nx, ny
+        kids = 2 if depth > 3 else rng.choice([2, 3, 3])
+        for k in range(kids):
+            spread = rng.uniform(0.25, 0.6)
+            na = ang + (k - (kids - 1) / 2) * spread + rng.gauss(0, 0.1)
+            # 枝先は上へ向かう（ケヤキの箒形）
+            na = na * 0.85 + math.pi / 2 * 0.15
+            branch(px, py, na, L * rng.uniform(0.62, 0.78), w * 0.68, depth - 1)
+
+    for m in range(7):
+        ang = math.pi / 2 + (m - 3) * 0.2 + rng.gauss(0, 0.06)
+        branch(S / 2 + rng.gauss(0, 10), S - 4, ang, S * rng.uniform(0.23, 0.27), 7.0, 8)
+    img = img.resize((512, 512), Image.LANCZOS)
+    p = os.path.join(DATA, 'near', 'twig_atlas.png')
+    img.save(p, optimize=True)
+    print('saved', p)
+
+
 if __name__ == '__main__':
     main()
     reeds()
+    twigs()
