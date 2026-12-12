@@ -359,6 +359,9 @@ func _load_ground_detail() -> Dictionary:
 		u["pbr_mask"] = mask
 		u["pbr_mask_rect"] = Vector4(r[0], r[1], 1.0 / r[2], 1.0 / r[3])
 		u["pbr_mask_on"] = 1.0
+	# 滑走路の芝刈りの縞（刈った向きで明暗が交互に。関宿の実写 2026-12）
+	u["mow_rwy"] = Vector4(sin(FlightModel.RUNWAY_HEADING), cos(FlightModel.RUNWAY_HEADING), FlightModel.RUNWAY_LENGTH / 2.0 + 60.0, FlightModel.RUNWAY_WIDTH / 2.0 + 15.0)
+	u["mow_on"] = 1.0
 	return u
 
 

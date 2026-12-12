@@ -10,6 +10,10 @@ on:
         description: '候補の一覧と見本（godot/tools/_catalog）だけを作る'
         type: boolean
         default: false
+      catalog_set:
+        description: '候補の種類（空＝地面・建物の素材、leaves＝葉の切り抜きと植物モデル）'
+        type: string
+        default: ''
   push:
     branches: ['claude/**']
     paths: ['godot/tools/fetch_near_textures.py', 'godot/tools/near_textures.json', '.github/workflows/fetch-near-textures.yml']
@@ -30,6 +34,7 @@ jobs:
       - run: pip install pillow
       - name: Fetch
         run: |
+          export CATALOG="${{ inputs.catalog_set }}"
           if [ "${{ inputs.catalog }}" = "true" ] || [ ! -f godot/tools/near_textures.json ]; then
             python godot/tools/fetch_near_textures.py --catalog
           else

@@ -41,6 +41,12 @@ void fragment() {
 	float k = detail_on * (1.0 - smoothstep(250.0, 900.0, dist));
 	vec3 n = normalize(wnrm);
 	vec3 pert = vec3(0.0);
+	if (n.y > 0.25) {
+		// 冬の航空写真の屋根の色は赤紫に寄っているので、その色みを抜く（瓦・スレート・鋼板の灰・紺・茶に）。
+		// 勾配屋根も陸屋根も、遠くでも（ピンクの屋根が並んで見えないように）
+		float purple = max(0.0, min(c.r, c.b) - c.g);
+		c = mix(c, vec3(dot(c, vec3(0.299, 0.587, 0.114))), clamp(purple * 16.0, 0.0, 0.9));
+	}
 	if (k > 0.001) {
 		if (n.y > 0.25 && n.y < 0.97) {
 			// 勾配屋根：流れ（水下）の向き d に沿って v、棟と平行に u
@@ -48,9 +54,6 @@ void fragment() {
 			vec2 side = vec2(-d.y, d.x);
 			float run = dot(wpos.xz, d) / max(n.y, 0.3);
 			vec2 uv = vec2(dot(wpos.xz, side), run) * roof_scale;
-			// 冬の航空写真の屋根の色は赤紫に寄っているので、その色みを抜く（瓦・スレート・鋼板の灰・紺・茶に）
-			float purple = max(0.0, min(c.r, c.b) - c.g);
-			c = mix(c, vec3(dot(c, vec3(0.299, 0.587, 0.114))), clamp(purple * 8.0, 0.0, 0.85));
 			c *= mix(vec3(1.0), ratio(roof_tex, uv), 0.8 * k);
 			vec2 tn = texture(roof_n, uv).xy * 2.0 - 1.0;
 			vec3 T = normalize(vec3(side.x, 0.0, side.y));
