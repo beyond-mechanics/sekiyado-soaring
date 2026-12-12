@@ -1,0 +1,12 @@
+{
+ "center": [
+  36.192,
+  139.705
+ ],
+ "half_m": 1500.0,
+ "tiles": {
+  "optimal_bvmap-v1/16": 49,
+  "seamlessphoto/15": 16,
+  "seamlessphoto/16": 49
+ }
+}

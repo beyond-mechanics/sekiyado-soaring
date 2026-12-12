@@ -56,6 +56,25 @@ uniform vec3 photo_lo = vec3(0.0);
 uniform vec3 photo_hi = vec3(1.0);
 uniform vec3 photo_grade = vec3(1.08, 1.0, 1.0);
 
+// 関東一円と富士山の航空写真（約 31 m/画素、32 km 四方のタイルごとに 1 層。kanto_terrain.gd・tools/fetch_kanto.py）
+uniform sampler2DArray kanto_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec4 kanto_grid = vec4(-128000.0, -128000.0, 0.00003125, 0.0);   // 左上 x, z、1/タイルの幅
+uniform vec2 kanto_dim = vec2(7.0, 8.0);                                 // タイルの列数・行数
+uniform float kanto_on = 0.0;
+uniform float kanto_gain = 0.88;
+
+// 機体の周りの高解像度の航空写真（約 4 m/画素、photo_stream.gd が飛行中に取得）。1 km 四方の区画が 1 層、
+// 区画 (ix, iz) は層 (ix mod K) + (iz mod K)·K。stream_keys はその層に今入っている区画の (ix, iz)
+uniform sampler2DArray stream_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D stream_keys : filter_nearest, repeat_disable;
+uniform vec4 stream_info = vec4(1024.0, 0.0009765625, 16.0, 0.0);   // 区画の幅、1/幅、K
+uniform float stream_on = 0.0;
+// 2 段目（機体のすぐ周り、ズーム 16・512 m 区画＝約 2 m/画素）
+uniform sampler2DArray stream2_photo : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D stream2_keys : filter_nearest, repeat_disable;
+uniform vec4 stream2_info = vec4(512.0, 0.001953125, 8.0, 0.0);
+uniform float stream2_on = 0.0;
+
 // 近景の航空写真（photo_grade・霞の補正後）と明るさをそろえる倍率
 uniform float grade = 1.6;
 
@@ -99,6 +118,31 @@ vec3 lc_color(sampler2D t, vec2 uv, vec2 p, float cell) {
 	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
 }
 
+// 飛行中に取得した写真（photo_stream.gd）を重ねる。区画が今の層に入っていなければ col のまま
+vec3 stream_layer(sampler2DArray ph, sampler2D keys, vec4 info, vec2 p, vec3 col, vec3 kanto_low, vec2 cam) {
+	vec2 g = p * info.y;
+	vec2 sc = floor(g);
+	float K = info.z;
+	vec2 slot = mod(sc, K);
+	vec2 key = texelFetch(keys, ivec2(slot), 0).rg;
+	if (abs(key.x - sc.x) > 0.5 || abs(key.y - sc.y) > 0.5) {
+		return col;
+	}
+	vec3 suv = vec3(g - sc, slot.y * K + slot.x);
+	vec3 c = textureGrad(ph, suv, dFdx(g), dFdy(g)).rgb;
+	if (kanto_low.r >= 0.0) {
+		// 撮影時期の違う写真がつぎはぎに見えないよう、大まかな色は関東の写真（霞の補正済み）に合わせる（約 500〜700 m のぼかし同士で比べる）
+		vec3 sl = textureLod(ph, suv, info.x > 800.0 ? 6.5 : 5.5).rgb;
+		c *= clamp((kanto_low + 0.02) / (sl + 0.02), vec3(0.5), vec3(2.0));
+	}
+	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
+	c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
+	// 取得している範囲（機体の周り K 区画）の外周 1.5 区画で、外側の写真へなめらかに移る
+	vec2 d = abs(p - cam) * info.y;
+	float f = 1.0 - smoothstep(K * 0.5 - 2.0, K * 0.5 - 0.5, max(d.x, d.y));
+	return mix(col, c * kanto_gain, f);
+}
+
 void fragment() {
 	vec2 p = world_pos.xz;
 	vec3 col;
@@ -127,16 +171,42 @@ void fragment() {
 	col *= grade;
 	// 冬の写真・分類色の赤紫がかった色みを、近くの写真に合わせて少し緑寄りに
 	col *= vec3(0.96, 1.03, 0.86);
+	vec3 kanto_low = vec3(-1.0);   // 関東の写真を約 700 m にぼかした色（50 km 四方の写真の色合わせに使う）
+	if (kanto_on > 0.5) {
+		vec2 g = (p - kanto_grid.xy) * kanto_grid.z;
+		if (g.x > 0.0 && g.y > 0.0 && g.x < kanto_dim.x && g.y < kanto_dim.y) {
+			vec2 cell = floor(g);
+			vec3 kuv = vec3(g - cell, cell.y * kanto_dim.x + cell.x);
+			// タイルの境目でミップマップの段がとばないよう、微分は連続な g から渡す
+			vec3 c = textureGrad(kanto_photo, kuv, dFdx(g), dFdy(g)).rgb;
+			kanto_low = textureLod(kanto_photo, kuv, 4.5).rgb;
+			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
+			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
+			float edge = min(min(g.x, kanto_dim.x - g.x), min(g.y, kanto_dim.y - g.y)) / kanto_grid.z;
+			col = mix(col, c * kanto_gain, smoothstep(0.0, 4000.0, edge));   // 外周 4 km で土地被覆の色へつなぐ
+		}
+	}
 	if (mid_on > 0.5) {
 		vec2 uv = (p - mid_rect.xy) * mid_rect.z;
 		vec2 e = min(uv, 1.0 - uv);
 		float f = smoothstep(0.0, 0.06, min(e.x, e.y));   // 外周 3 km で土地被覆の色へつなぐ
 		if (f > 0.0) {
 			vec3 c = clamp((texture(mid_photo, uv).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+			if (kanto_low.r >= 0.0) {
+				// 50 km 四方の写真（冬の撮影で青紫がかる）の大まかな色を、関東の写真の同じ所の色に合わせる（細部は 50 km 四方の写真のまま）
+				vec3 ml = clamp((textureLod(mid_photo, uv, 5.5).rgb - photo_lo) / max(photo_hi - photo_lo, vec3(0.01)), 0.0, 1.0);
+				c *= clamp((kanto_low + 0.02) / (ml + 0.02), vec3(0.5), vec3(2.0));
+			}
 			c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, photo_grade.x);
 			c = max(((c - 0.18) * photo_grade.y + 0.18) * photo_grade.z, 0.0);
 			col = mix(col, c * mid_gain, f);
 		}
+	}
+	if (stream_on > 0.5) {
+		col = stream_layer(stream_photo, stream_keys, stream_info, p, col, kanto_low, CAMERA_POSITION_WORLD.xz);
+	}
+	if (stream2_on > 0.5) {
+		col = stream_layer(stream2_photo, stream2_keys, stream2_info, p, col, kanto_low, CAMERA_POSITION_WORLD.xz);
 	}
 	// 水面：分類が水域の所（最遠景では海抜 0 m の所）に空の映り込みと太陽のきらめき
 	float wf;
