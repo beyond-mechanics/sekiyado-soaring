@@ -17,6 +17,7 @@ var _font: Font = ThemeDB.fallback_font
 # 場周の練習中（main.gd が場周ガイドを出しているとき）は滑走路のまわり約 4.5 km 四方に寄せ、場周経路を点線で重ねる
 var zoom_in := false
 var pattern_pts := PackedVector3Array()
+var traffic := PackedVector3Array()   # ほかのグライダー
 var _vsize := 0.0            # いま地図に映している範囲の 1 辺 [m]
 var _vc := Vector2.ZERO      # その中心（x, z）
 const ZOOM_SIZE := 4500.0
@@ -101,6 +102,12 @@ func _draw() -> void:
 			pts.append(_mp(p.x, p.y))
 		pts.append(_mp(s.x, s.z))
 		draw_polyline(pts, Color("#e9f4cb"), 1.5, true)
+	# ほかのグライダー（小さな点）
+	for q in traffic:
+		var tq := _mp(q.x, q.z)
+		if Rect2(o, Vector2(S, S)).has_point(tq):
+			draw_circle(tq, 2.5, Color("#ffd27a"))
+			draw_arc(tq, 2.5, 0.0, TAU, 10, Color("#143d44"), 1.0, true)
 	# 滑走路
 	draw_set_transform(_mp(0, 0), FlightModel.RUNWAY_HEADING)
 	draw_rect(Rect2(-2.5, -750.0 * k, 5.0, 1500.0 * k), Color("#eaffc0"), false, 2.0)

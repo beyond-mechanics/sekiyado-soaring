@@ -7,6 +7,7 @@ var rects := {}               # 種類 → Rect2（このテクスチャの中�
 var s: FlightModel.State = null
 var alt := 0.0
 var avg := 0.0
+var traffic := PackedVector3Array()   # ほかのグライダーの位置（FLARM）
 var kind := "glider"
 var font: Font = ThemeDB.fallback_font
 var mono: Font
@@ -82,11 +83,25 @@ func _scr_flarm(r: Rect2) -> void:
 	var c := r.get_center()
 	var R := r.size.x * 0.5
 	draw_circle(c, R, Color("#0a0b0c"))
+	# 周りの機体：3 km 以内なら向き（機首から時計回り 30° ごと）の LED を緑に、近い（500 m 以内・高度差 150 m 以内）なら赤く点滅
+	var lit := {}
+	if s != null:
+		for q in traffic:
+			var d := Vector2(q.x - s.x, q.z - s.z)
+			var dist := d.length()
+			if dist > 3000.0:
+				continue
+			var rel := wrapf(atan2(d.x, -d.y) - s.heading, 0.0, TAU)
+			var k := int(roundf(rel / (TAU / 12.0))) % 12
+			var warn := dist < 500.0 and absf(q.y - s.y) < 150.0
+			lit[k] = maxi(int(lit.get(k, 0)), 2 if warn else 1)
 	for i in 12:
 		var a := i / 12.0 * TAU
 		var p := c + Vector2(sin(a), -cos(a)) * R * 0.72
 		draw_circle(p, R * 0.07, Color("#1e3a22"))
-		draw_circle(p, R * 0.045, Color("#2a5530"))
+		var lv: int = lit.get(i, 0)
+		var on := lv == 1 or (lv == 2 and fmod(s.time, 0.5) < 0.3)
+		draw_circle(p, R * 0.045, (Color("#ff4a3a") if lv == 2 else GREEN) if on else Color("#183020"))
 	var blink := fmod(s.time, 2.0) < 0.12
 	draw_circle(c + Vector2(-R * 0.18, 0), R * 0.06, GREEN)
 	draw_circle(c + Vector2(R * 0.18, 0), R * 0.06, GREEN if blink else Color("#1e3a22"))

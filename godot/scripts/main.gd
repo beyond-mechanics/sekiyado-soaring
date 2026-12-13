@@ -11,7 +11,7 @@ const MODES := {
 
 var settings := {
 	"aircraft": "glider", "mode": "winch", "wind_dir": 0.0, "wind_speed": 3.0, "thermals": 1.0, "thermal_mode": "natural",
-	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east",
+	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east", "traffic": 3,
 }
 const SETTINGS_FILE := "user://settings.json"
 
@@ -47,6 +47,7 @@ var _base_exposure := 0.8
 var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var socks := []   # 吹き流しの回転部と布の輪
+var traffic: Traffic   # ほかのグライダー
 var mini_map: MiniMap
 var thermal_panel: Label
 var pattern_guide: PatternGuide
@@ -389,6 +390,9 @@ func _build_props() -> void:
 	thermal_guide = ThermalGuide.new()
 	thermal_guide.name = "ThermalGuide"
 	add_child(thermal_guide)
+	traffic = Traffic.new()
+	traffic.name = "Traffic"
+	add_child(traffic)
 	pattern_guide = PatternGuide.new()
 	pattern_guide.name = "PatternGuide"
 	add_child(pattern_guide)
@@ -418,6 +422,7 @@ func _apply_weather() -> void:
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
 	grass.sync_params(terrain.materials[0], Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	thermal_guide.build(atmo, height)
+	traffic.build(atmo, height, int(settings.get("traffic", 3)), s.time if s != null else 0.0, int(settings.quality))
 	mini_map.atmo = atmo
 
 
@@ -745,6 +750,11 @@ func _process(dt: float) -> void:
 		sun_rays.update(camera, sun.global_transform.basis.z.normalized(), sun.light_color, _sun_low, _twilight, dt)
 	clouds.update(s.time, dt)
 	_update_socks()
+	traffic.update(s.time, dt if active and not paused else 0.0)
+	var tp := traffic.positions()
+	mini_map.traffic = tp
+	if cockpits.has(s.type) and cockpits[s.type].screens:
+		cockpits[s.type].screens.traffic = tp
 	grass.update(camera.global_position, 64 if shot_args.has("shot") else 3)
 	_update_guide(dt)
 	_update_hud()
@@ -996,6 +1006,7 @@ func _build_ui() -> void:
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "pattern", "場周ガイド（RWY 18）", {"east": "東側の経路（左回り）", "west": "西側の経路（右回り）", "off": "表示しない"})
+	_option(grid, "traffic", "ほかのグライダー", {0: "なし", 3: "3 機", 6: "6 機"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
 	_option(grid, "stream", "8 km より外の写真・建物", {true: "飛びながらネットから取得（写真 約 2〜4 m/画素・建物の形）", false: "同梱のみ（写真 約 31 m/画素、建物は自動配置、通信なし）"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
@@ -1066,7 +1077,7 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 			ob.select(i)
 	ob.item_selected.connect(func(i: int) -> void:
 		settings[key] = keys[i]
-		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern"]:
+		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern", "traffic"]:
 			reset_flight(false))
 	grid.add_child(ob)
 	menu_controls[key] = ob
@@ -1182,5 +1193,7 @@ func _screenshot_tick(dt: float) -> void:
 			print("gsi buildings=", gsi_buildings.total)
 		if auto_scenery:
 			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
+		if shot_args.has("dbgtraffic"):
+			print("traffic ", traffic.positions(), " heading ", s.heading)
 		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()
