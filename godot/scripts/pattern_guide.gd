@@ -193,7 +193,9 @@ func update(p: Vector3, agl: float, airspeed_kmh: float, target_kmh: float) -> S
 	var next: String = POINTS[best + 1].name
 	var dist := Vector2(p.x - pts[best + 1].x, p.z - pts[best + 1].z).length()
 	var hl := "目標どおり" if absf(diff) < 15.0 else ("%d m 高い" % roundi(diff) if diff > 0.0 else "%d m 低い" % roundi(-diff))
-	var sp := "速度よし" if absf(airspeed_kmh - target_kmh) < 8.0 else ("速度が速い" if airspeed_kmh > target_kmh else "速度が遅い・機首を下げる")
+	# ダウンウインドは少し遅めでよい（ベース・ファイナルで進入速度に）
+	var tk := target_kmh if best >= 2 else target_kmh - 5.0
+	var sp := "速度よし" if absf(airspeed_kmh - tk) < 8.0 else ("速度が速い" if airspeed_kmh > tk else "速度が遅い・機首を下げる")
 	var tip := ""
 	if best == 3:
 		tip = "エアブレーキで降下角を調整、接地目標に合わせる" if diff > 15.0 else "エアブレーキを戻して滑空を伸ばす" if diff < -15.0 else "接地目標を見たまま、速度を保つ"
@@ -201,7 +203,7 @@ func update(p: Vector3, agl: float, airspeed_kmh: float, target_kmh: float) -> S
 		tip = "最終旋回は高度 %d m 以上で、浅めのバンクで" % roundi(POINTS[3].alt)
 	elif best <= 1:
 		tip = "%s側に滑走路を見ながら、高度と位置を確認" % ("左" if side > 0.0 else "右")
-	return "%s\n%s：目標 %d m（%s）　進入速度 %d km/h（%s）\n次：%s まで %d m　%s" % [title, LEGS[best], roundi(target), hl, roundi(target_kmh), sp, next, roundi(dist), tip]
+	return "%s\n%s：目標 %d m（%s）　%s %d km/h（%s）\n次：%s まで %d m　%s" % [title, LEGS[best], roundi(target), hl, "進入速度" if best >= 2 else "速度", roundi(tk), sp, next, roundi(dist), tip]
 
 
 # 着陸後の評価に載せる一行

@@ -61,6 +61,7 @@ var sound: SimAudio
 var recorder := FlightRecorder.new()
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
+var _turn_look := 0.0   # 旋回側へ向ける顔の向き [rad]
 var ctl := FlightModel.Input3.new()
 var flash_text := ""
 var flash_until := 0.0
@@ -754,7 +755,10 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			# コックピット
 			camera.fov = 72.0 / look.z
 			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
-			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x, 0.0), EULER_ORDER_YXZ)
+			# 旋回中は旋回する側へ顔を向ける（見張りと、場周で滑走路を目で追う動き）。地上・マウスで見回し中は向けない
+			var want := 0.0 if s.on_ground or dragging else clampf(s.bank * 0.8, -0.6, 0.6)
+			_turn_look += (want - _turn_look) * (1.0 - exp(-dt * 1.2))
+			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x - _turn_look, 0.0), EULER_ORDER_YXZ)
 		2:
 			# 外部：マウスで機体の周りを回る
 			var r := 18.0 * look.z
@@ -866,7 +870,13 @@ func _update_pattern(agl: float, hooked: bool) -> void:
 	if show:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
 		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
-		pattern_panel.text = pattern_guide.update(Vector3(s.x, s.y, s.z), agl, s.ias * 3.6, vt)
+		# RWY 18 に対する風：向かい風・追い風と横風
+		var wf := deg_to_rad(float(settings.wind_dir))   # 吹いてくる方位
+		var rel := wf - FlightModel.TAKEOFF_HEADING
+		var head := float(settings.wind_speed) * cos(rel)
+		var cross := float(settings.wind_speed) * sin(rel)
+		var wtxt := "無風" if float(settings.wind_speed) < 0.5 else "%s %.0f m/s・横風 %.0f m/s%s" % ["向かい風" if head >= 0.0 else "追い風", absf(head), absf(cross), ("（右から）" if cross > 0.0 else "（左から）") if absf(cross) >= 0.5 else ""]
+		pattern_panel.text = pattern_guide.update(Vector3(s.x, s.y, s.z), agl, s.ias * 3.6, vt) + "\nRWY 18 の風：" + wtxt
 
 
 # 吹き流し：15 kt（7.7 m/s）で水平。乱気流の設定に応じて風速と向きが少し揺れる
@@ -1147,6 +1157,8 @@ func _screenshot_tick(dt: float) -> void:
 		look = Vector3(lv[0], lv[1], lv[2] if lv.size() > 2 else 1.0)
 	if shot_args.has("pitch") and active:
 		ctl.pitch = float(shot_args.pitch)
+	if shot_args.has("roll") and active:   # 画面確認用：補助翼を当て続ける（−1〜1、正で右）
+		ctl.roll = float(shot_args.roll)
 	var after := float(shot_args.get("after", "3"))
 	if shot_time >= after:
 		var img := get_viewport().get_texture().get_image()
