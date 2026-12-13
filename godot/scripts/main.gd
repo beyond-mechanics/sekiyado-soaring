@@ -5,7 +5,7 @@ extends Node3D
 const APP_VERSION := "6.0.0-alpha.1"
 const CAM_NAMES := ["追尾", "コックピット", "外部", "地上"]
 const MODES := {
-	"winch": "ウインチ曳航", "tow": "航空機曳航", "air": "空中スタート（上空 600 m）", "approach": "着陸進入（RWY 18）",
+	"winch": "ウインチ曳航", "winchfail": "ウインチ曳航・索切れの訓練（高度はランダム）", "tow": "航空機曳航", "air": "空中スタート（上空 600 m）", "approach": "着陸進入（RWY 18）",
 	"pattern": "場周経路（ダウンウインドから）", "powered": "自力離陸（エンジン）",
 }
 
@@ -29,7 +29,8 @@ var s: FlightModel.State
 var tow: Tow.State = null
 var winch: Winch.State = null
 var winch_force := Vector3.ZERO
-var cable_break_at := -1.0
+var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切れる（訓練でないときは -1）
+var break_note_until := -1.0
 var height: Callable
 
 var models := {}
@@ -77,6 +78,10 @@ var hud_right: Label
 var flash_label: Label
 var result_panel: PanelContainer
 var result_label: Label
+var track_view: TrackView
+var track := PackedVector3Array()   # 航跡（x, 対地高度, z）。結果画面の図に使う
+var _track_t := 0.0
+var touch_pos := Vector3.INF
 var menu_controls := {}
 
 # 画面確認用（godot ... -- --shot=out.png --after=20 --cam=0 --mode=winch）
@@ -443,6 +448,10 @@ func reset_flight(fly: bool) -> void:
 	_apply_weather()
 	var type: String = settings.aircraft
 	var mode: String = settings.mode
+	# 索切れ訓練（Electron 版と同じ）：40〜150 m のどこかで索が切れる
+	var fail := mode == "winchfail"
+	if fail:
+		mode = "winch"
 	if type == "dimona" and mode in ["winch", "tow"]:
 		mode = "powered"
 	if type == "glider" and mode == "powered":
@@ -483,6 +492,9 @@ func reset_flight(fly: bool) -> void:
 	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 220.0 if mode == "pattern" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
 	brake_target = 0.0
+	track.clear()
+	_track_t = 0.0
+	touch_pos = Vector3.INF
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
 	if type == "dimona":
@@ -493,8 +505,12 @@ func reset_flight(fly: bool) -> void:
 		tow = Tow.create(height)
 		s.x = tow.x + hs * 55.0
 		s.z = tow.z - hc * 55.0
+	cable_break_at = -1.0
+	break_note_until = -1.0
 	if mode == "winch":
 		winch = Winch.create(height, s.x, s.z)
+		if fail:
+			cable_break_at = float(shot_args.breakat) if shot_args.has("breakat") else 40.0 + randf() * 110.0
 	winch_truck.visible = winch != null
 	if winch:
 		winch_truck.position = Vector3(winch.x, terrain.height(winch.x, winch.z), winch.z)
@@ -537,12 +553,23 @@ func _physics_process(dt: float) -> void:
 			winch_force = Vector3.ZERO
 			sound.clunk(1.0)
 			_flash("索切れ！ 機首を下げて速度を確保")
+			break_note_until = s.time + 10.0
 		var pitch := (Winch.assist_pitch(winch, s) if settings.assist and absf(ctl.pitch) < 0.05 else ctl.pitch) + Winch.pitch_bias(winch, s)
 		FlightModel.step(s, FlightModel.Input3.new(ctl.roll, pitch, ctl.yaw), dt, atmo, height, settings.assist, winch_force)
 	else:
 		FlightModel.step(s, ctl, dt, atmo, height, settings.assist)
 		if tow != null:
 			Tow.step_departure(tow, dt)
+	# 航跡（0.5 秒ごと）と接地点
+	_track_t += dt
+	if _track_t >= 0.5 and not s.on_ground:
+		_track_t = 0.0
+		track.append(Vector3(s.x, s.y - terrain.height(s.x, s.z), s.z))
+		if track.size() > 7200:
+			track.remove_at(0)
+	if s.on_ground and s.has_flown and s.touchdown != null and touch_pos == Vector3.INF:
+		touch_pos = Vector3(s.x, 0.0, s.z)
+		track.append(Vector3(s.x, 0.0, s.z))
 	# 着陸後に止まったら評価
 	if s.on_ground and s.has_flown and s.touchdown != null:
 		var td: Dictionary = s.touchdown
@@ -727,6 +754,10 @@ func _finish(title: String, text: String) -> void:
 	result_shown = true
 	active = false
 	result_label.text = title + "\n\n" + text + "\n\nEsc：メニューへ　Backspace：もう一度"
+	track_view.visible = track.size() >= 2
+	if track_view.visible:
+		var pts := pattern_guide.pts if str(settings.pattern) != "off" else PackedVector3Array()
+		track_view.setup(mini_map.photo, mini_map.meta, track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
 	result_panel.visible = true
 
 
@@ -885,6 +916,8 @@ func _update_hud() -> void:
 	])
 	if s.stall > 0.3:
 		lines.append("！ 失速")
+	if s.time < break_note_until:
+		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
 		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
 	if s.type == "dimona":
@@ -916,10 +949,10 @@ func _update_hud() -> void:
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
 
 
-# 場周ガイド：曳航中は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
+# 場周ガイド：曳航中と索切れ直後（10 秒）は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
 func _update_pattern(agl: float, hooked: bool) -> void:
 	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
-		and (agl < 450.0 or settings.mode in ["pattern", "approach"])
+		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until   # 索切れ直後は判断の邪魔をしない
 	pattern_guide.visible = show
 	mini_map.zoom_in = show
 	mini_map.pattern_pts = pattern_guide.pts
@@ -1009,12 +1042,18 @@ func _build_ui() -> void:
 
 	result_panel = PanelContainer.new()
 	result_panel.set_anchors_preset(Control.PRESET_CENTER)
-	result_panel.position = Vector2(-340, -140)
+	result_panel.position = Vector2(-340, -300)
 	result_panel.custom_minimum_size = Vector2(680, 0)
+	var rbox := VBoxContainer.new()
+	rbox.add_theme_constant_override("separation", 10)
+	result_panel.add_child(rbox)
 	result_label = Label.new()
 	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	result_panel.add_child(result_label)
+	rbox.add_child(result_label)
+	track_view = TrackView.new()
+	track_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rbox.add_child(track_view)
 	result_panel.visible = false
 	root.add_child(result_panel)
 
