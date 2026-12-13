@@ -52,6 +52,11 @@ static func aircraft(type: String) -> Aircraft:
 		v = {"name": "SUPER DIMONA TC100", "mass": 770, "S": 15.3, "span": 16.3, "CLa": 5.3, "alpha0": -0.04, "CLmax": 1.75,
 			"CD0": 0.016, "k": 0.0215, "CLhi": 1.1, "kHi": 0.03, "CLlo": 0.35, "kLo": 0.02, "CDbrake": 0.07, "trim": 28, "vne": 72, "gearH": 1.25, "groundAlpha": 0.02,
 			"mu": 0.06, "brakeMu": 0.35, "rollRate": 0.6, "rollTau": 0.4, "power": 73500, "propEff": 0.58, "staticThrust": 2100}
+	elif type == "extra":
+		# Extra 330LX（曲技機、315 hp）。src/sim/flight.js の AIRCRAFT.extra と同じ値
+		v = {"name": "Extra 330LX（曲技機）", "mass": 870, "S": 10.7, "span": 7.5, "CLa": 4.6, "alpha0": 0.0, "CLmax": 1.25,
+			"CD0": 0.031, "k": 0.081, "CLhi": 0.9, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.0, "trim": 50, "vne": 113, "gearH": 1.12, "groundAlpha": 0.10,
+			"mu": 0.05, "brakeMu": 0.4, "rollRate": 3.5, "rollTau": 0.12, "power": 235000, "propEff": 0.8, "staticThrust": 6500}
 	else:
 		v = {"name": "Duo Discus T（複座）", "mass": 620, "S": 16.4, "span": 20, "CLa": 5.6, "alpha0": -0.045, "CLmax": 1.5,
 			"CD0": 0.00874, "k": 0.01414, "CLhi": 1.0, "kHi": 0.04, "CLlo": 0.4, "kLo": 0.025, "CDbrake": 0.08, "trim": 25, "vne": 69.4, "gearH": 0.95, "groundAlpha": 0.06,

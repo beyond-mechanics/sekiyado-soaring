@@ -165,8 +165,8 @@ func _ready() -> void:
 	_build_environment()
 	_build_props()
 	# 自機は画質「軽量」でも詳細モデル：簡略モデル（_lod1）の胴体はコックピット内装と面が重なり、室内視点で縞（Z ファイティング）になる
-	for k in ["glider", "dimona"]:
-		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", 1)
+	for k in ["glider", "dimona", "extra"]:
+		models[k] = AircraftVisual.create(Cockpit.MODELS[k], 1)
 		add_child(models[k])
 		cockpits[k] = Cockpit.create(models[k], k)
 	sound = SimAudio.new()
@@ -461,7 +461,7 @@ func reset_flight(fly: bool) -> void:
 	var fail := mode == "winchfail"
 	if fail:
 		mode = "winch"
-	if type == "dimona" and mode in ["winch", "tow"]:
+	if type != "glider" and mode in ["winch", "tow"]:   # エンジン付きは自力離陸
 		mode = "powered"
 	if type == "glider" and mode == "powered":
 		mode = "winch"
@@ -506,8 +506,8 @@ func reset_flight(fly: bool) -> void:
 	touch_pos = Vector3.INF
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
-	if type == "dimona":
-		s.engine_on = on_ground
+	if s.a.power > 0.0:
+		s.engine_on = on_ground or type == "extra"   # 曲技機は空中でもエンジンをかけたまま
 	tow = null
 	winch = null
 	if mode == "tow":
@@ -548,7 +548,7 @@ func _physics_process(dt: float) -> void:
 	if not active or paused:
 		return
 	_update_airbrake(dt)
-	if s.type == "dimona":
+	if s.a.power > 0.0:
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
 		# ゲームパッドの右トリガー＝スロットル（一度引いたら以後はトリガーの位置どおり）
 		var pads := Input.get_connected_joypads()
@@ -713,7 +713,7 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_R:
 			_detach(false)
 		KEY_E:
-			if s.type == "dimona":
+			if s.a.power > 0.0:
 				s.engine_on = not s.engine_on
 				_flash("エンジン " + ("始動" if s.engine_on else "停止"))
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
@@ -961,8 +961,8 @@ func _update_hud() -> void:
 		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
 		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
-	if s.type == "dimona":
-		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm), roundi(s.throttle * 100.0)])
+	if s.a.power > 0.0:
+		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * (2700.0 / 5500.0 if s.type == "extra" else 1.0)), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
 		lines.append("ウインチ曳航  張力 %.1f kN  索角 %d°" % [winch.tension / 1000.0, roundi(rad_to_deg(winch.angle))])
 	elif tow != null and tow.attached:
@@ -975,7 +975,7 @@ func _update_hud() -> void:
 		var inside := s.lift > 0.6
 		var rising := inside and s.te > 0.2
 		var label := "上昇気流：なし" if settings.thermals <= 0.0 else \
-			"上昇気流内 · エンジン併用" if s.type == "dimona" and s.engine_on and inside else \
+			"上昇気流内 · エンジン併用" if s.a.power > 0.0 and s.engine_on and inside else \
 			"上昇気流を探そう" if not inside else \
 			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
@@ -1012,7 +1012,7 @@ func _update_pattern(agl: float, hooked: bool) -> void:
 	pattern_panel.visible = show and hud.visible
 	if show:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
-		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
+		var vt: float = float({"dimona": 100.0, "extra": 140.0}.get(s.type, 95.0)) + float(settings.wind_speed) * 3.6 * 0.5
 		# RWY 18 に対する風：向かい風・追い風と横風
 		var wf := deg_to_rad(float(settings.wind_dir))   # 吹いてくる方位
 		var rel := wf - FlightModel.TAKEOFF_HEADING
@@ -1131,7 +1131,7 @@ func _build_ui() -> void:
 	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
-	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）"})
+	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h）"})
 	_option(grid, "mode", "発航", MODES)
 	_option(grid, "hour", "時刻", {7.5: "7 時半（朝）", 9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時", 16.3: "16 時 20 分（冬は夕焼け）"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})

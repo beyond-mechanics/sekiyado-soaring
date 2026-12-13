@@ -25,6 +25,10 @@ var _flex_started := false
 var self_pilot: Node3D                   # 室内ビューで隠す自分（前席・左席）
 var hide_in_cockpit: Array[Node3D] = []
 var _brake_k := 0.0
+# 尾輪式（Extra）：地上では尾が下がる。主輪の接地点を軸に機首上げで見せ、速度が付くと尾が上がる
+var ground_pitch := 0.0
+var main_contact := Vector3.ZERO
+var _tail_k := 0.0
 
 
 static func create(model: String, quality: int) -> AircraftVisual:
@@ -36,6 +40,12 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	v.add_child(root)
 	v._collect(root)
 	v._setup_wing(model)
+	if model == "extra_330":
+		v.ground_pitch = 0.20
+		v.main_contact = Vector3(0, -1.12, -0.92)
+		var p2 := v.find_child("pilot_2", true, false)   # 曲技機は 1 人で飛ぶ（前席は空席）
+		if p2 is Node3D:
+			p2.visible = false
 	return v
 
 
@@ -97,6 +107,14 @@ func _collect(n: Node) -> void:
 func apply(s: FlightModel.State, dt: float) -> void:
 	position = Vector3(s.x, s.y, s.z)
 	basis = Basis.from_euler(Vector3(s.pitch, -s.heading, -s.bank), EULER_ORDER_YXZ)
+	if ground_pitch > 0.0:
+		var gs := sqrt(s.vx * s.vx + s.vz * s.vz)
+		var k := clampf((24.0 - gs) / 10.0, 0.0, 1.0) if s.on_ground else 0.0
+		_tail_k = k if dt <= 0.0 else _tail_k + (k - _tail_k) * minf(1.0, dt * 2.5)
+		if _tail_k > 0.001:
+			var r := Basis(Vector3.RIGHT, ground_pitch * _tail_k)
+			position += basis * (main_contact - r * main_contact)
+			basis = basis * r
 	for a in ailerons:
 		var side := 1.0 if a.name.begins_with("aileron_L") else -1.0
 		var t: Transform3D = _rest[a]
