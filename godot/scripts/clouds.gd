@@ -48,13 +48,16 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 		var g0: float = height.call(c.x, c.z) + base
 		# 積雲らしい形：底は雲底の高さで平ら（シェーダーで切る）、上はドーム状（中心ほど高く盛り上がる）。
 		# 綿のかたまりは小さめ・多めにして、玉が積み重なったように見えないようにする
-		var R: float = c.size * 0.55
+		# 横に広く（積雲は高さより幅が広い）、4 分の 1 の綿は雲底に並べて平らな底を広くとる
+		var R: float = c.size * 0.66
 		for i in per:
 			var ang := _rnd() * TAU
 			var rn := sqrt(_rnd())
 			var r: float = rn * R
 			var dome := sqrt(maxf(0.0, 1.0 - rn * rn * 0.9))
 			var hr: float = pow(_rnd(), 1.25) * dome
+			if i % 4 == 0:
+				hr = _rnd() * 0.06
 			var s: float = c.size * (0.44 + _rnd() * 0.2) * (1.0 - 0.3 * hr)
 			puffs.append({"c": c, "dx": cos(ang) * r, "dz": sin(ang) * r, "y": g0 + hr * c.tall + s * 0.22, "s": s, "hr": hr, "rot": _rnd() * TAU, "b": g0})
 	mm = MultiMesh.new()
@@ -167,23 +170,7 @@ func shadow_params() -> Vector3:
 	return Vector3(-SHADOW_HALF, -SHADOW_HALF, 1.0 / (2.0 * SHADOW_HALF))
 
 
-# 綿のかたまり 1 枚：R＝細かな濃淡、A＝不透明度（中心ほど濃く、縁はノイズで崩す）
-func _puff_texture() -> ImageTexture:
-	var S := 128
-	var nz := FastNoiseLite.new()
-	nz.seed = 17
-	nz.frequency = 0.035
-	nz.fractal_octaves = 4
-	var img := Image.create(S, S, true, Image.FORMAT_RGBA8)
-	for y in S:
-		for x in S:
-			var nx := (x + 0.5) / S * 2.0 - 1.0
-			var ny := (y + 0.5) / S * 2.0 - 1.0
-			var r := sqrt(nx * nx + ny * ny)
-			var n := nz.get_noise_2d(x, y) * 0.5 + 0.5
-			var radial := maxf(0.0, 1.0 - r * (0.95 + (0.5 - n) * 0.35))
-			var rim := smoothstep(0.0, 0.2, 1.0 - r)
-			var alpha := pow(minf(1.0, radial * 1.7), 1.35) * rim
-			img.set_pixel(x, y, Color(n, radial, 0.0, alpha))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+# 綿のかたまり 1 枚：積雲のカリフラワー状の縁（小さな丸いこぶの集まり）。tools/make_cloud_puff.py で作った絵。
+# R＝細かな濃淡、G・B＝こぶの表面の向き（板の上での x・y、0.5 が正面）、A＝不透明度
+func _puff_texture() -> Texture2D:
+	return load("res://data/clouds/puff.png")

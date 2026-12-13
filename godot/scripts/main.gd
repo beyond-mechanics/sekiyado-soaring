@@ -379,7 +379,7 @@ func _build_props() -> void:
 
 func _apply_weather() -> void:
 	var natural: bool = settings.thermal_mode == "natural"
-	var thermals = ThermalSources.generate(terrain, fmod(Time.get_unix_time_from_system(), 100000.0)) if natural else null
+	var thermals = ThermalSources.generate(terrain, float(shot_args.seed) if shot_args.has("seed") else fmod(Time.get_unix_time_from_system(), 100000.0)) if natural else null
 	var cfg := {"wind_speed": settings.wind_speed, "wind_from": settings.wind_dir, "thermal_scale": settings.thermals, "turbulence": settings.turbulence}
 	if natural:
 		cfg.hour = settings.hour
