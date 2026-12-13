@@ -31,6 +31,8 @@ var winch: Winch.State = null
 var winch_force := Vector3.ZERO
 var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切れる（訓練でないときは -1）
 var break_note_until := -1.0
+var smoke: SmokeTrail                  # 曲技機のスモーク（K キー）
+var smoke_on := false
 var height: Callable
 
 var models := {}
@@ -101,6 +103,7 @@ func _ready() -> void:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
 	settings.quality = int(settings.quality)
+	smoke_on = shot_args.has("smoke")
 
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
@@ -735,6 +738,10 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_L:
 			pattern_on = not pattern_on
 			_flash("場周ガイド " + ("ON" if pattern_on else "OFF"))
+		KEY_K:
+			if s.a.aerobatic:
+				smoke_on = not smoke_on
+				_flash("スモーク " + ("ON" if smoke_on else "OFF"))
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
@@ -818,6 +825,11 @@ func _process(dt: float) -> void:
 		camera.look_at_from_position(p + Vector3(cos(t) * 16.0, 3.2, sin(t) * 16.0), p + Vector3(0, 0.8, 0), Vector3.UP)
 	else:
 		plane.apply(s, 0.0 if paused else dt)
+		if smoke == null:
+			smoke = SmokeTrail.create()
+			add_child(smoke)
+		smoke.follow(plane.to_global(Vector3(0, 0.15, 3.75)), smoke_on and s.a.aerobatic and not s.on_ground and active)
+		smoke.speed_scale = 0.0 if paused else 1.0
 		for k in cockpits:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
 			models[k].set_cockpit_view(cam_mode == 1)
@@ -979,6 +991,8 @@ func _update_hud() -> void:
 		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
 		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
+	if smoke_on and s.a.aerobatic:
+		lines.append("スモーク ON（K）")
 	if s.a.power > 0.0:
 		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * (2700.0 / 5500.0 if s.type == "extra" else 1.0)), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
