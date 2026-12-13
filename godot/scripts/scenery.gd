@@ -147,6 +147,10 @@ func _build_instances(quality: int) -> void:
 	for n in protos.find_children("*", "MeshInstance3D", true, false):
 		meshes[String(n.name)] = (n as MeshInstance3D).mesh
 	proto_meshes = meshes
+	# 上から見た樹冠（画質「標準」以上。近くの木は 2 枚、遠くの木は 1 枚）
+	for p in info.protos:
+		if quality >= 1 and String(p.lod) in ["near", "far"] and meshes.has(p.name):
+			_add_crown_cards(meshes[p.name], [0.35, 0.72] if String(p.lod) == "near" else [0.5], 1 if String(p.lod) == "near" else 0)
 	var bin := FileAccess.get_file_as_bytes(DIR + "instances.bin")
 	var near_range: float = [700.0, 1100.0, 1500.0, 2000.0][quality]
 	var tree_range: float = [2200.0, 3500.0, 5000.0, 7000.0][quality]
@@ -354,3 +358,113 @@ func set_wind(to: float, speed: float) -> void:
 		tree_material.set_shader_parameter("wind", w)
 	for m in reed_materials:
 		m.set_shader_parameter("wind", w * 2.0)
+
+
+# 木の形は縦の板を交差させたもので、真上から見ると板が細い線になって樹冠が消え、幹だけの「棒」に見える。
+# 葉の板と同じ絵を水平な板にして樹冠の高さに 3 枚足す（横から見ると線になるので見た目は変わらない）。
+# 大きさは各高さでの葉の広がりから決める（杉は上ほど小さく、広葉樹は丸く）
+# keep_lods：取り込み時の自動 LOD のうち残す段数。粗い段は細い葉の板から先に間引くので、100〜200 m 先の木が幹だけの「棒」になる
+# （近く用は 1 段目だけ残し、遠く用はもともと 30〜100 三角形なので LOD を使わない）
+func _add_crown_cards(mesh: Mesh, levels: Array, keep_lods := 99) -> void:
+	if not (mesh is ArrayMesh) or mesh.get_surface_count() != 1 or mesh.has_meta("crown"):
+		return
+	mesh.set_meta("crown", true)
+	var arr := mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	if uv.size() != v.size():
+		return
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var idx_n := idx.size()
+	# 葉の板の絵の範囲：葉の三角形（3 頂点とも u < 0.75）の UV の外接矩形
+	var rect := Rect2()
+	var tri := idx.size() / 3 if idx.size() > 0 else v.size() / 3
+	for t in tri:
+		var i0 := idx[t * 3] if idx.size() > 0 else t * 3
+		var i1 := idx[t * 3 + 1] if idx.size() > 0 else t * 3 + 1
+		var i2 := idx[t * 3 + 2] if idx.size() > 0 else t * 3 + 2
+		if uv[i0].x < 0.75 and uv[i1].x < 0.75 and uv[i2].x < 0.75:
+			rect = Rect2(uv[i0], Vector2.ZERO).expand(uv[i1]).expand(uv[i2])
+			if rect.size.x > 0.01 and rect.size.y > 0.01:
+				break
+	if rect.size.x <= 0.01:
+		return
+	var y0 := 1e9
+	var y1 := -1e9
+	for i in v.size():
+		if uv[i].x < 0.75:
+			y0 = minf(y0, v[i].y)
+			y1 = maxf(y1, v[i].y)
+	if y1 - y0 < 0.05:
+		return
+	var nv := v.size()
+	var add_v := PackedVector3Array()
+	var add_uv := PackedVector2Array()
+	var add_i := PackedInt32Array()
+	for k in levels.size():
+		var y: float = y0 + (y1 - y0) * levels[k]
+		var band := (y1 - y0) * 0.2
+		var r := 0.0
+		for i in v.size():
+			if uv[i].x < 0.75 and absf(v[i].y - y) < band:
+				r = maxf(r, Vector2(v[i].x, v[i].z).length())
+		if r < 0.02:
+			continue
+		r *= 0.9
+		var ang := k * 0.65
+		var ax := Vector3(cos(ang), 0, sin(ang)) * r
+		var az := Vector3(-sin(ang), 0, cos(ang)) * r
+		var base := nv + add_v.size()
+		add_v.append_array([Vector3(0, y, 0) - ax - az, Vector3(0, y, 0) + ax - az, Vector3(0, y, 0) + ax + az, Vector3(0, y, 0) - ax + az])
+		add_uv.append_array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)])
+		add_i.append_array([base, base + 1, base + 2, base, base + 2, base + 3])
+	if add_v.is_empty():
+		return
+	if idx.size() == 0:
+		for i in nv:
+			idx.append(i)
+	var n := add_v.size()
+	arr[Mesh.ARRAY_VERTEX] = v + add_v
+	arr[Mesh.ARRAY_TEX_UV] = uv + add_uv
+	arr[Mesh.ARRAY_INDEX] = idx + add_i
+	if arr[Mesh.ARRAY_NORMAL] != null:
+		var nn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		for i in n:
+			nn.append(Vector3.UP)
+		arr[Mesh.ARRAY_NORMAL] = nn
+	if arr[Mesh.ARRAY_TANGENT] != null:
+		var tg: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		for i in n:
+			tg.append_array([1.0, 0.0, 0.0, 1.0])
+		arr[Mesh.ARRAY_TANGENT] = tg
+	if arr[Mesh.ARRAY_COLOR] != null:
+		var cc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		for i in n:
+			cc.append(Color.WHITE)
+		arr[Mesh.ARRAY_COLOR] = cc
+	if arr[Mesh.ARRAY_TEX_UV2] != null:
+		var u2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
+		for i in n:
+			u2.append(Vector2.ZERO)
+		arr[Mesh.ARRAY_TEX_UV2] = u2
+	# 取り込み時に作られた LOD（遠くほど三角形を減らした索引）も引き継ぎ、樹冠の板を足す。
+	# 引き継がないと遠くの木もすべて最も細かい形で描かれ、描画が倍以上重くなる
+	var sd := RenderingServer.mesh_get_surface(mesh.get_rid(), 0)
+	var wide16: bool = (sd.get("index_data", PackedByteArray()) as PackedByteArray).size() == idx_n * 2
+	var lods := {}
+	var all_lods: Array = sd.get("lods", [])
+	for l in all_lods.slice(0, keep_lods):
+		var bytes: PackedByteArray = l.index_data
+		var ints := PackedInt32Array()
+		if wide16:
+			ints.resize(bytes.size() / 2)
+			for i in ints.size():
+				ints[i] = bytes.decode_u16(i * 2)
+		else:
+			ints = bytes.to_int32_array()
+		ints.append_array(add_i)
+		lods[float(l.edge_length)] = ints
+	var mat := mesh.surface_get_material(0)
+	(mesh as ArrayMesh).clear_surfaces()
+	(mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], lods)
+	mesh.surface_set_material(0, mat)
