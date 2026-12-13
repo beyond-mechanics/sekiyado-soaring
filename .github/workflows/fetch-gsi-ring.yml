@@ -1,0 +1,32 @@
+# 滑走路のまわり（場周経路・最終進入）の航空写真（ズーム 17、約 1 m/画素、国土地理院の地理院タイル）を取得して godot/data に置き、そのブランチにコミットします。
+# クラウドの作業環境からは国土地理院に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+name: Fetch GSI ring photo
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['godot/tools/fetch_gsi_ring.py', '.github/workflows/fetch-gsi-ring.yml']
+concurrency:
+  group: fetch-gsi-ring-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow
+      - run: cd godot/tools && python fetch_gsi_ring.py
+      - name: Commit photos
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add godot/data/terrain_ring.jpg godot/data/ring.json
+          git diff --cached --quiet && exit 0
+          git commit -m "滑走路のまわりの航空写真（約 1 m/画素）を取得（出典：国土地理院 地理院タイル）"
+          git push
