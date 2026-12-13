@@ -48,6 +48,7 @@ var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var socks := []   # 吹き流しの回転部と布の輪
 var traffic: Traffic   # ほかのグライダー
+var _flarm_t := 0.0
 var mini_map: MiniMap
 var thermal_panel: Label
 var pattern_guide: PatternGuide
@@ -755,6 +756,18 @@ func _process(dt: float) -> void:
 	mini_map.traffic = tp
 	if cockpits.has(s.type) and cockpits[s.type].screens:
 		cockpits[s.type].screens.traffic = tp
+	# FLARM の接近警報（500 m 以内・高度差 150 m 以内）：音と「何時の方向」
+	if active and not paused:
+		_flarm_t -= dt
+		for q in tp:
+			var d := Vector2(q.x - s.x, q.z - s.z)
+			if d.length() < 500.0 and absf(q.y - s.y) < 150.0 and _flarm_t <= 0.0:
+				_flarm_t = 2.0
+				if shot_args.has("dbgtraffic"): print("FLARM warn ", d.length())
+				sound.flarm_beep()
+				var clock := posmod(roundi(wrapf(atan2(d.x, -d.y) - s.heading, 0.0, TAU) / (TAU / 12.0)), 12)
+				_flash("FLARM：%d 時の方向 %d m に機体（%s）" % [12 if clock == 0 else clock, roundi(d.length()), "上" if q.y > s.y + 20.0 else "下" if q.y < s.y - 20.0 else "同じ高さ"])
+				break
 	grass.update(camera.global_position, 64 if shot_args.has("shot") else 3)
 	_update_guide(dt)
 	_update_hud()

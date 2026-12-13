@@ -33,6 +33,9 @@ func _ready() -> void:
 	for i in cl.size():
 		cl[i] *= exp(-float(i) / RATE / 0.05) * 2.5
 	_player("clunk", _wav(cl, false))
+	# FLARM の接近警報：2.2 kHz の短い音を 3 回
+	var fb := _osc(RATE * 6 / 10, func(t): return sin(TAU * 2200.0 * t) * (1.0 if fposmod(t, 0.2) < 0.11 else 0.0))
+	_player("flarm", _wav(fb, false))
 
 
 func _player(key: String, wav: AudioStreamWAV) -> void:
@@ -136,6 +139,14 @@ func clunk(strength := 0.6) -> void:
 		return
 	var p: AudioStreamPlayer = players.clunk
 	p.volume_db = linear_to_db(0.9 * strength * 0.5)
+	p.play()
+
+
+func flarm_beep() -> void:
+	if not enabled:
+		return
+	var p: AudioStreamPlayer = players.flarm
+	p.volume_db = linear_to_db(0.25)
 	p.play()
 
 
