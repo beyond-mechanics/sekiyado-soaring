@@ -704,6 +704,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
+			if menu_controls.has("guide"):
+				(menu_controls.guide as OptionButton).select(0 if settings.guide else 1)
 
 
 func _stop_rec(msg: String) -> void:
@@ -1075,19 +1077,22 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
 	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）"})
 	_option(grid, "mode", "発航", MODES)
 	_option(grid, "hour", "時刻", {9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})
-	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
-	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
+	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s", 12.0: "12 m/s（強風）"})
+	_option(grid, "turbulence", "乱気流", {0.0: "なし", 0.5: "弱い", 1.0: "普通", 1.8: "強い"})
+	_option(grid, "thermals", "上昇気流の強さ", {0.0: "なし", 0.7: "弱い", 1.0: "普通", 1.5: "強い"})
+	_option(grid, "thermal_mode", "上昇気流の出方", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
 	_option(grid, "pattern", "場周ガイド（RWY 18）", {"east": "東側の経路（左回り）", "west": "西側の経路（右回り）", "off": "表示しない"})
 	_option(grid, "traffic", "ほかのグライダー", {0: "なし", 3: "3 機", 6: "6 機"})
+	_option(grid, "guide", "上昇気流ガイド（G）", {true: "表示する", false: "表示しない（雲を頼りに）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
-	_option(grid, "stream", "8 km より外の写真・建物", {true: "飛びながらネットから取得（写真 約 2〜4 m/画素・建物の形）", false: "同梱のみ（写真 約 31 m/画素、建物は自動配置、通信なし）"})
+	_option(grid, "stream", "8 km より外の写真", {true: "ネットから取得（写真 約 2〜4 m/画素）", false: "同梱のみ（約 31 m/画素、通信なし）"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
@@ -1152,11 +1157,12 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 	var keys := items.keys()
 	for i in keys.size():
 		ob.add_item(items[keys[i]], i)
-		if str(keys[i]) == str(settings[key]):
-			ob.select(i)
+		var num := typeof(keys[i]) in [TYPE_INT, TYPE_FLOAT] and typeof(settings[key]) in [TYPE_INT, TYPE_FLOAT]
+		if (num and is_equal_approx(float(keys[i]), float(settings[key]))) or (not num and str(keys[i]) == str(settings[key])):
+			ob.select(i)   # 保存した設定は JSON で読み直すと数が小数になるので、数どうしは値で比べる
 	ob.item_selected.connect(func(i: int) -> void:
 		settings[key] = keys[i]
-		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern", "traffic"]:
+		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern", "traffic", "thermals", "turbulence"]:
 			reset_flight(false))
 	grid.add_child(ob)
 	menu_controls[key] = ob
