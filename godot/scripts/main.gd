@@ -11,7 +11,7 @@ const MODES := {
 
 var settings := {
 	"aircraft": "glider", "mode": "winch", "wind_dir": 0.0, "wind_speed": 3.0, "thermals": 1.0, "thermal_mode": "natural",
-	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east", "traffic": 3,
+	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east", "traffic": 3, "units": "metric",
 }
 const SETTINGS_FILE := "user://settings.json"
 
@@ -97,7 +97,7 @@ func _ready() -> void:
 	_load_settings()
 	if _relaunch_if_needed():
 		return
-	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode"]:
+	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode", "units"]:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
 	settings.quality = int(settings.quality)
@@ -709,7 +709,7 @@ func _key_action(key: int, shift: bool) -> void:
 				_flash("エンジン " + ("始動" if s.engine_on else "停止"))
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
 			FlightModel.clamp_trim(s, s.trim + (1.39 if key == KEY_BRACKETRIGHT else -1.39))
-			_flash("トリム %d km/h" % roundi(s.trim * 3.6))
+			_flash("トリム " + _spd(s.trim))
 		KEY_BACKSPACE:
 			reset_flight(true)
 		KEY_M:
@@ -936,8 +936,8 @@ func _update_hud() -> void:
 	var n := clampi(roundi(absf(vario) * 2.0), 0, 10)
 	bar = ("▲" if vario >= 0.0 else "▼").repeat(n)
 	var lines := PackedStringArray([
-		"速度  %3d km/h   トリム %d km/h" % [roundi((s.airspeed if tow != null and tow.attached else s.ias) * 3.6), roundi(s.trim * 3.6)],
-		"高度  %4d m（対地）  %4d m（標高）" % [roundi(agl), roundi(s.y + (s.x * s.x + s.z * s.z) / (2.0 * Terrain.R_EARTH))],   # 地球の丸みで下げた分を戻して海抜に
+		"速度  %s   トリム %s" % [_spd(s.airspeed if tow != null and tow.attached else s.ias, 3), _spd(s.trim)],
+		"高度  %s（対地）  %s（標高）" % [_alt(agl, 4), _alt(s.y + (s.x * s.x + s.z * s.z) / (2.0 * Terrain.R_EARTH), 4)],   # 地球の丸みで下げた分を戻して海抜に
 		"昇降  %+.1f m/s  %s" % [vario, bar],
 		"バンク %+3d°  機首方位 %03d°" % [roundi(rad_to_deg(s.bank)), posmod(roundi(rad_to_deg(s.heading)), 360)],
 	])
@@ -974,6 +974,17 @@ func _update_hud() -> void:
 	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
 	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
+
+
+# 単位：メニューの「単位」で km/h・m か kt・ft（Electron 版と同じ。昇降計は m/s のまま）
+func _spd(v: float, w := 0) -> String:
+	var av := str(settings.units) == "aviation"
+	return ("%*d kt" if av else "%*d km/h") % [w, roundi(v * (1.944 if av else 3.6))]
+
+
+func _alt(h: float, w := 0) -> String:
+	var av := str(settings.units) == "aviation"
+	return ("%*d ft" if av else "%*d m") % [w, roundi(h * (3.281 if av else 1.0))]
 
 
 # 場周ガイド：曳航中と索切れ直後（10 秒）は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
@@ -1118,6 +1129,7 @@ func _build_ui() -> void:
 	_option(grid, "guide", "上昇気流ガイド（G）", {true: "表示する", false: "表示しない（雲を頼りに）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
 	_option(grid, "stream", "8 km より外の写真", {true: "ネットから取得（写真 約 2〜4 m/画素）", false: "同梱のみ（約 31 m/画素、通信なし）"})
+	_option(grid, "units", "単位", {"metric": "km/h・m", "aviation": "kt・ft"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
