@@ -442,11 +442,14 @@ func _add_crown_cards(mesh: Mesh, levels: Array, keep_lods := 99) -> void:
 		for i in n:
 			cc.append(Color.WHITE)
 		arr[Mesh.ARRAY_COLOR] = cc
-	if arr[Mesh.ARRAY_TEX_UV2] != null:
-		var u2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
-		for i in n:
-			u2.append(Vector2.ZERO)
-		arr[Mesh.ARRAY_TEX_UV2] = u2
+	# UV2.x = 1 が樹冠の水平な板（tree.gdshader が低い角度から見たときに消す。横から見ると棚のような線になるので）
+	var u2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2] if arr[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
+	if u2.size() != nv:
+		u2.resize(nv)
+		u2.fill(Vector2.ZERO)
+	for i in n:
+		u2.append(Vector2(1.0, 0.0))
+	arr[Mesh.ARRAY_TEX_UV2] = u2
 	# 取り込み時に作られた LOD（遠くほど三角形を減らした索引）も引き継ぎ、樹冠の板を足す。
 	# 引き継がないと遠くの木もすべて最も細かい形で描かれ、描画が倍以上重くなる
 	var sd := RenderingServer.mesh_get_surface(mesh.get_rid(), 0)

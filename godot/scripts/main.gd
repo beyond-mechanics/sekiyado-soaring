@@ -46,6 +46,7 @@ var _twilight := 0.0   # 日没後の暗さ（0＝昼〜日没、1＝薄明の�
 var _base_exposure := 0.8
 var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
+var socks := []   # 吹き流しの回転部と布の輪
 var mini_map: MiniMap
 var thermal_panel: Label
 var pattern_guide: PatternGuide
@@ -352,7 +353,7 @@ func _build_props() -> void:
 			box.call(Vector3(0.35, 1.0, 1.0), Vector3(x, 0.5, z), Color("1d1e1f"))
 	add_child(winch_truck)
 	# 飛行場の小物（吹き流し・ピストのテント・トレーラー）。位置は src/world/props.js と同じ考え方（滑走路の東側の草地）
-	var place := func(model: String, along: float, cross: float, yaw: float) -> void:
+	var place := func(model: String, along: float, cross: float, yaw: float) -> Node3D:
 		var sc: PackedScene = load("res://data/models/%s.glb" % model)
 		var n: Node3D = sc.instantiate()
 		var hs := sin(FlightModel.RUNWAY_HEADING)
@@ -362,7 +363,16 @@ func _build_props() -> void:
 		n.position = Vector3(x, terrain.height(x, z), z)
 		n.rotation.y = -FlightModel.RUNWAY_HEADING + yaw
 		add_child(n)
-	place.call("windsock", 620.0, 70.0, 0.0)
+		return n
+	# 吹き流し：回転部 sock_pivot を風向で回し、風が弱いと布の輪を下げて垂れさせる（src/world/props.js と同じ式）
+	var ws: Node3D = place.call("windsock", 620.0, 70.0, 0.0)
+	ws.rotation.y = 0.0
+	for pv in ws.find_children("sock_pivot*", "Node3D", true, false):
+		var segs := []
+		for sg in pv.find_children("sock_seg_*", "Node3D", true, false):
+			segs.append({"n": sg, "p0": (sg as Node3D).position})
+		segs.sort_custom(func(a, b): return a.p0.z < b.p0.z)
+		socks.append({"pivot": pv, "segs": segs})
 	place.call("pist_tent", 560.0, 62.0, PI / 2)
 	place.call("glider_trailer", 520.0, 75.0, PI / 2)
 	# 索・曳航索を描く線
@@ -726,6 +736,7 @@ func _process(dt: float) -> void:
 	if sun_rays:
 		sun_rays.update(camera, sun.global_transform.basis.z.normalized(), sun.light_color, _sun_low, _twilight, dt)
 	clouds.update(s.time, dt)
+	_update_socks()
 	grass.update(camera.global_position, 64 if shot_args.has("shot") else 3)
 	_update_guide(dt)
 	_update_hud()
@@ -856,6 +867,26 @@ func _update_pattern(agl: float, hooked: bool) -> void:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
 		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
 		pattern_panel.text = pattern_guide.update(Vector3(s.x, s.y, s.z), agl, s.ias * 3.6, vt)
+
+
+# 吹き流し：15 kt（7.7 m/s）で水平。乱気流の設定に応じて風速と向きが少し揺れる
+func _update_socks() -> void:
+	if socks.is_empty() or atmo == null:
+		return
+	var t := Time.get_ticks_msec() / 1000.0
+	var gust := 1.0 + float(settings.turbulence) * 0.3 * Atmo.noise1(t * 0.6, 7.0)
+	var ws := maxf(0.0, atmo.wind_speed * gust)
+	var lift := minf(1.0, ws / 7.7)
+	var to := atan2(atmo.wdx, -atmo.wdz) + float(settings.turbulence) * 0.12 * Atmo.noise1(t * 0.4, 11.0) * (1.0 - 0.5 * lift)
+	for sk in socks:
+		(sk.pivot as Node3D).rotation.y = -to + PI
+		var i := 0
+		for sg in sk.segs:
+			var p0: Vector3 = sg.p0
+			var d := p0.z
+			(sg.n as Node3D).position = Vector3(p0.x, p0.y - (1.0 - lift) * d * 0.9, d * (0.35 + 0.65 * lift) + 0.1 * (1.0 - lift))
+			(sg.n as Node3D).rotation = Vector3(-(1.0 - lift) * 1.1, 0.0, sin(t * 6.0 + i) * 0.05 * lift)
+			i += 1
 
 
 # ---------------- メニュー ----------------

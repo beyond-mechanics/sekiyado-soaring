@@ -16,6 +16,7 @@ uniform float mip_alpha = 0.45;   // 縮小 1 段ごとに不透明度を何倍�
 
 varying float leaf;
 varying float bare;
+varying float crown_hide;   // 樹冠の水平な板（UV2.x = 1、scenery.gd）を低い角度から見たときに消す度合い
 
 void vertex() {
 	leaf = step(UV.x, leaf_limit);
@@ -29,6 +30,9 @@ void vertex() {
 	// ワールド座標の曲げ [m] をモデル座標へ戻す
 	vec3 local_bend = inverse(mat3(MODEL_MATRIX)) * vec3(bend.x, 0.0, bend.y);
 	VERTEX += local_bend;
+	// 水平な板は見下ろす角度が 20° より浅いと消し、35° で完全に出す（地上から見ると棚のような線になる）
+	float elev = normalize(CAMERA_POSITION_WORLD - wpos).y;
+	crown_hide = UV2.x * (1.0 - smoothstep(0.34, 0.57, elev));
 }
 
 void fragment() {
@@ -47,7 +51,7 @@ void fragment() {
 	// 縮小の段数に応じて不透明度を持ち上げ、遠くの木も樹冠のかたまりとして残す
 	vec2 px = UV * vec2(textureSize(atlas, 0));
 	float mip = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
-	ALPHA = t.a * (1.0 + mip * mip_alpha * leaf);
+	ALPHA = t.a * (1.0 + mip * mip_alpha * leaf) * (1.0 - crown_hide);
 	// 冬の落葉樹の幹・枝：遠くでは細い枝先の灰色に溶けて見えるので、明るい樹皮色を灰褐色へ沈める（上空から見て「棒」が並ばない）
 	float far_k = smoothstep(60.0, 450.0, length(VERTEX));
 	ALBEDO = mix(ALBEDO, vec3(dot(ALBEDO, vec3(0.333))) * vec3(0.55, 0.50, 0.46), (1.0 - leaf) * far_k * 0.8);
