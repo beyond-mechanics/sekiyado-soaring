@@ -893,8 +893,13 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			camera.fov = 55.0
 			camera.look_at_from_position(cp, P, Vector3.UP)
 		3:
-			# 地上の観客視点（格納庫前）
-			var gp := Vector3(330.0, terrain.height(330.0, -300.0) + 1.7, -300.0)
+			# 地上の観客視点：滑走路の東の縁、ピストのテントの近くに立って見上げる（進入してくる機体が林に隠れにくい）。
+			# 以前の位置（x 330, z −300）は林の中で、木の幹に視界をふさがれていた
+			var hs3 := sin(FlightModel.RUNWAY_HEADING)
+			var hc3 := cos(FlightModel.RUNWAY_HEADING)
+			var gx := 530.0 * hs3 + 50.0 * hc3
+			var gz := -530.0 * hc3 + 50.0 * hs3
+			var gp := Vector3(gx, terrain.height(gx, gz) + 1.7, gz)
 			var d := gp.distance_to(P)
 			camera.fov = clampf(2.0 * atan(30.0 / maxf(d, 1.0)) * 57.3, 4.0, 60.0) / look.z
 			camera.look_at_from_position(gp, P, Vector3.UP)
