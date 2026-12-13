@@ -5,19 +5,23 @@ extends Node3D
 const APP_VERSION := "6.0.0-alpha.1"
 const CAM_NAMES := ["追尾", "コックピット", "外部", "地上"]
 const MODES := {
-	"winch": "ウインチ曳航", "tow": "航空機曳航", "air": "空中スタート（上空 600 m）", "approach": "着陸進入（RWY 18）",
-	"powered": "自力離陸（エンジン）",
+	"winch": "ウインチ曳航", "winchfail": "ウインチ曳航・索切れの訓練（高度はランダム）", "tow": "航空機曳航", "air": "空中スタート（上空 600 m）", "approach": "着陸進入（RWY 18）",
+	"pattern": "場周経路（ダウンウインドから）", "powered": "自力離陸（エンジン）",
 }
 
 var settings := {
 	"aircraft": "glider", "mode": "winch", "wind_dir": 0.0, "wind_speed": 3.0, "thermals": 1.0, "thermal_mode": "natural",
-	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1,
+	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east", "traffic": 3, "units": "metric",
 }
 const SETTINGS_FILE := "user://settings.json"
 
 var terrain: Terrain
 var scenery: Scenery
 var grass: GrassField
+var photo_stream: PhotoStream = null
+var photo_stream2: PhotoStream = null   # 機体のすぐ周りの約 2 m/画素（画質「標準」以上）
+var auto_scenery: AutoScenery = null
+var gsi_buildings: GsiBuildings = null
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -25,7 +29,8 @@ var s: FlightModel.State
 var tow: Tow.State = null
 var winch: Winch.State = null
 var winch_force := Vector3.ZERO
-var cable_break_at := -1.0
+var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切れる（訓練でないときは -1）
+var break_note_until := -1.0
 var height: Callable
 
 var models := {}
@@ -42,8 +47,14 @@ var _twilight := 0.0   # 日没後の暗さ（0＝昼〜日没、1＝薄明の�
 var _base_exposure := 0.8
 var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
+var socks := []   # 吹き流しの回転部と布の輪
+var traffic: Traffic   # ほかのグライダー
+var _flarm_t := 0.0
 var mini_map: MiniMap
 var thermal_panel: Label
+var pattern_guide: PatternGuide
+var pattern_panel: Label
+var pattern_on := true   # L キーで切り替え
 
 var active := false
 var paused := false
@@ -53,7 +64,9 @@ var sound: SimAudio
 var recorder := FlightRecorder.new()
 var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
+var _turn_look := 0.0   # 旋回側へ向ける顔の向き [rad]
 var ctl := FlightModel.Input3.new()
+var brake_target := 0.0   # エアブレーキのレバーの目標（B で全開・全閉、A/Q で少しずつ。実機のように途中の開度で降下角を調整）
 var flash_text := ""
 var flash_until := 0.0
 var result_shown := false
@@ -65,6 +78,10 @@ var hud_right: Label
 var flash_label: Label
 var result_panel: PanelContainer
 var result_label: Label
+var track_view: TrackView
+var track := PackedVector3Array()   # 航跡（x, 対地高度, z）。結果画面の図に使う
+var _track_t := 0.0
+var touch_pos := Vector3.INF
 var menu_controls := {}
 
 # 画面確認用（godot ... -- --shot=out.png --after=20 --cam=0 --mode=winch）
@@ -80,7 +97,7 @@ func _ready() -> void:
 	_load_settings()
 	if _relaunch_if_needed():
 		return
-	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode"]:
+	for k in ["aircraft", "mode", "quality", "hour", "wind_speed", "wind_dir", "thermal_mode", "units"]:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
 	settings.quality = int(settings.quality)
@@ -91,10 +108,49 @@ func _ready() -> void:
 	terrain.build(settings.quality)
 	add_child(terrain)
 	height = terrain.height
+	# 機体の周りの高解像度の航空写真（関東の範囲、飛行中に国土地理院から取得してキャッシュ）
+	if terrain.kanto and terrain.far_material:
+		photo_stream = PhotoStream.new()
+		photo_stream.name = "PhotoStream"
+		if shot_args.has("stream-base"):
+			photo_stream.base_url = shot_args["stream-base"]
+		photo_stream.setup(terrain.far_material, int(settings.quality), terrain.kanto.rect())
+		photo_stream.set_enabled(bool(settings.get("stream", true)))
+		add_child(photo_stream)
+		if int(settings.quality) >= 1:
+			photo_stream2 = PhotoStream.new()
+			photo_stream2.name = "PhotoStream2"
+			photo_stream2.base_url = photo_stream.base_url
+			photo_stream2.setup(terrain.far_material, int(settings.quality), terrain.kanto.rect(), 16, 6 if int(settings.quality) == 1 else 8, "stream2")
+			photo_stream2.set_enabled(bool(settings.get("stream", true)))
+			add_child(photo_stream2)
 	scenery = Scenery.new()
 	scenery.name = "Scenery"
 	scenery.build(settings.quality)
 	add_child(scenery)
+	# 8 km 四方の外の家と木（関東の範囲、航空写真と土地被覆から自動で置く）
+	if terrain.kanto and not shot_args.has("nobldg"):
+		# 8 km 四方の外の建物：国土地理院のベクトルタイルから実際の形で（飛行中に取得）
+		gsi_buildings = GsiBuildings.new()
+		gsi_buildings.name = "GsiBuildings"
+		if shot_args.has("stream-base"):
+			gsi_buildings.base_url = shot_args["stream-base"]
+		var bmat: Material = scenery.building_material
+		if bmat == null:
+			# 画質「軽量」：窓や質感なしの頂点色だけ
+			var sm := StandardMaterial3D.new()
+			sm.vertex_color_use_as_albedo = true
+			sm.roughness = 0.85
+			bmat = sm
+		gsi_buildings.setup(terrain, photo_stream, bmat, int(settings.quality))
+		gsi_buildings.set_enabled(bool(settings.get("stream", true)))
+		add_child(gsi_buildings)
+	if terrain.kanto and not shot_args.has("noauto"):
+		auto_scenery = AutoScenery.new()
+		auto_scenery.name = "AutoScenery"
+		auto_scenery.setup(terrain, photo_stream, scenery, int(settings.quality))
+		auto_scenery.buildings = gsi_buildings
+		add_child(auto_scenery)
 	grass = GrassField.new()
 	grass.name = "Grass"
 	grass.setup(terrain)
@@ -306,7 +362,7 @@ func _build_props() -> void:
 			box.call(Vector3(0.35, 1.0, 1.0), Vector3(x, 0.5, z), Color("1d1e1f"))
 	add_child(winch_truck)
 	# 飛行場の小物（吹き流し・ピストのテント・トレーラー）。位置は src/world/props.js と同じ考え方（滑走路の東側の草地）
-	var place := func(model: String, along: float, cross: float, yaw: float) -> void:
+	var place := func(model: String, along: float, cross: float, yaw: float) -> Node3D:
 		var sc: PackedScene = load("res://data/models/%s.glb" % model)
 		var n: Node3D = sc.instantiate()
 		var hs := sin(FlightModel.RUNWAY_HEADING)
@@ -316,9 +372,27 @@ func _build_props() -> void:
 		n.position = Vector3(x, terrain.height(x, z), z)
 		n.rotation.y = -FlightModel.RUNWAY_HEADING + yaw
 		add_child(n)
-	place.call("windsock", 620.0, 70.0, 0.0)
+		return n
+	# 吹き流し：回転部 sock_pivot を風向で回し、風が弱いと布の輪を下げて垂れさせる（src/world/props.js と同じ式）
+	var ws: Node3D = place.call("windsock", 620.0, 70.0, 0.0)
+	ws.rotation.y = 0.0
+	for pv in ws.find_children("sock_pivot*", "Node3D", true, false):
+		var segs := []
+		for sg in pv.find_children("sock_seg_*", "Node3D", true, false):
+			segs.append({"n": sg, "p0": (sg as Node3D).position})
+		segs.sort_custom(func(a, b): return a.p0.z < b.p0.z)
+		socks.append({"pivot": pv, "segs": segs})
 	place.call("pist_tent", 560.0, 62.0, PI / 2)
 	place.call("glider_trailer", 520.0, 75.0, PI / 2)
+	# 発航点の横で順番を待つグライダー 2 機（片翼を地面に着けて）と、ピストの脇に止めたモーターグライダー。
+	# 飛行日の滑空場らしさのための飾り（当たり判定なし、滑走路の幅 90 m の外）
+	var gh: float = FlightModel.aircraft("glider").gearH
+	for q in [[652.0, 52.0, 0.085], [676.0, 55.0, -0.085]]:
+		var g: Node3D = place.call("duo_discus_t_lod1", q[0], q[1], PI)
+		g.position.y += gh - 0.25
+		g.basis = Basis.from_euler(Vector3(0.0, g.rotation.y, float(q[2])), EULER_ORDER_YXZ)
+	var dm: Node3D = place.call("super_dimona_lod1", 598.0, 84.0, -PI / 2)
+	dm.position.y += float(FlightModel.aircraft("dimona").gearH)
 	# 索・曳航索を描く線
 	line_mesh = ImmediateMesh.new()
 	var lm := MeshInstance3D.new()
@@ -332,11 +406,17 @@ func _build_props() -> void:
 	thermal_guide = ThermalGuide.new()
 	thermal_guide.name = "ThermalGuide"
 	add_child(thermal_guide)
+	traffic = Traffic.new()
+	traffic.name = "Traffic"
+	add_child(traffic)
+	pattern_guide = PatternGuide.new()
+	pattern_guide.name = "PatternGuide"
+	add_child(pattern_guide)
 
 
 func _apply_weather() -> void:
 	var natural: bool = settings.thermal_mode == "natural"
-	var thermals = ThermalSources.generate(terrain, fmod(Time.get_unix_time_from_system(), 100000.0)) if natural else null
+	var thermals = ThermalSources.generate(terrain, float(shot_args.seed) if shot_args.has("seed") else fmod(Time.get_unix_time_from_system(), 100000.0)) if natural else null
 	var cfg := {"wind_speed": settings.wind_speed, "wind_from": settings.wind_dir, "thermal_scale": settings.thermals, "turbulence": settings.turbulence}
 	if natural:
 		cfg.hour = settings.hour
@@ -358,6 +438,7 @@ func _apply_weather() -> void:
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
 	grass.sync_params(terrain.materials[0], Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	thermal_guide.build(atmo, height)
+	traffic.build(atmo, height, int(settings.get("traffic", 3)), s.time if s != null else 0.0, int(settings.quality))
 	mini_map.atmo = atmo
 
 
@@ -376,6 +457,10 @@ func reset_flight(fly: bool) -> void:
 	_apply_weather()
 	var type: String = settings.aircraft
 	var mode: String = settings.mode
+	# 索切れ訓練（Electron 版と同じ）：40〜150 m のどこかで索が切れる
+	var fail := mode == "winchfail"
+	if fail:
+		mode = "winch"
 	if type == "dimona" and mode in ["winch", "tow"]:
 		mode = "powered"
 	if type == "glider" and mode == "powered":
@@ -398,6 +483,14 @@ func reset_flight(fly: bool) -> void:
 		x = -hs * 1900.0
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
+	pattern_guide.build(height, str(settings.pattern))
+	pattern_guide.visible = false   # 飛行中だけ _update_pattern が出す（メニューの背景に透けないように）
+	pattern_panel.visible = false
+	if mode == "pattern":   # ダウンウインドの手前から、北向き（RWY 36 の向き）に
+		var sp := pattern_guide.start_point()
+		x = sp.x
+		z = sp.z
+		heading = FlightModel.RUNWAY_HEADING
 	if shot_args.has("pos"):
 		var pv: PackedFloat64Array = str(shot_args.pos).split_floats(",")   # 画面確認用：位置 x（東）, z（南）[m]
 		x = pv[0]
@@ -405,8 +498,12 @@ func reset_flight(fly: bool) -> void:
 	if shot_args.has("hdg"):
 		heading = deg_to_rad(float(shot_args.hdg))   # 画面確認用：機首方位 [度]
 	var a := FlightModel.aircraft(type)
-	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else float(shot_args.get("alt", "600"))))
+	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 220.0 if mode == "pattern" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
+	brake_target = 0.0
+	track.clear()
+	_track_t = 0.0
+	touch_pos = Vector3.INF
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
 	if type == "dimona":
@@ -417,8 +514,12 @@ func reset_flight(fly: bool) -> void:
 		tow = Tow.create(height)
 		s.x = tow.x + hs * 55.0
 		s.z = tow.z - hc * 55.0
+	cable_break_at = -1.0
+	break_note_until = -1.0
 	if mode == "winch":
 		winch = Winch.create(height, s.x, s.z)
+		if fail:
+			cable_break_at = float(shot_args.breakat) if shot_args.has("breakat") else 40.0 + randf() * 110.0
 	winch_truck.visible = winch != null
 	if winch:
 		winch_truck.position = Vector3(winch.x, terrain.height(winch.x, winch.z), winch.z)
@@ -446,8 +547,16 @@ func _physics_process(dt: float) -> void:
 	_poll_controls(dt)
 	if not active or paused:
 		return
+	_update_airbrake(dt)
 	if s.type == "dimona":
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
+		# ゲームパッドの右トリガー＝スロットル（一度引いたら以後はトリガーの位置どおり）
+		var pads := Input.get_connected_joypads()
+		if not pads.is_empty():
+			var rt := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_RIGHT)
+			if rt > 0.02 or _pad_throttle:
+				_pad_throttle = true
+				s.throttle = clampf(rt, 0.0, 1.0)
 	if tow != null and tow.attached:
 		if Tow.step(tow, s, dt, height):
 			_detach(true)
@@ -460,18 +569,33 @@ func _physics_process(dt: float) -> void:
 			winch_force = Vector3.ZERO
 			sound.clunk(1.0)
 			_flash("索切れ！ 機首を下げて速度を確保")
+			break_note_until = s.time + 10.0
 		var pitch := (Winch.assist_pitch(winch, s) if settings.assist and absf(ctl.pitch) < 0.05 else ctl.pitch) + Winch.pitch_bias(winch, s)
 		FlightModel.step(s, FlightModel.Input3.new(ctl.roll, pitch, ctl.yaw), dt, atmo, height, settings.assist, winch_force)
 	else:
 		FlightModel.step(s, ctl, dt, atmo, height, settings.assist)
 		if tow != null:
 			Tow.step_departure(tow, dt)
+	# 航跡（0.5 秒ごと）と接地点
+	_track_t += dt
+	if _track_t >= 0.5 and not s.on_ground:
+		_track_t = 0.0
+		track.append(Vector3(s.x, s.y - terrain.height(s.x, s.z), s.z))
+		if track.size() > 7200:
+			track.remove_at(0)
+	if s.on_ground and s.has_flown and s.touchdown != null and touch_pos == Vector3.INF:
+		touch_pos = Vector3(s.x, 0.0, s.z)
+		track.append(Vector3(s.x, 0.0, s.z))
 	# 着陸後に止まったら評価
 	if s.on_ground and s.has_flown and s.touchdown != null:
 		var td: Dictionary = s.touchdown
 		if -td.vs > 3.5 or absf(td.bank) > 0.35 or Vector2(s.vx, s.vz).length() < 1.0:
 			_evaluate()
-	if Vector2(s.x, s.z).length() > 40000.0:
+	# 関東の詳細地形があれば関東一円と富士山まで飛べる（範囲の外周 3 km は遠景へつなぐ帯なので手前で終える）
+	if terrain.kanto:
+		if not terrain.kanto.rect().grow(-3000.0).has_point(Vector2(s.x, s.z)):
+			_finish("再現エリアの外へ", "関東の再現範囲（富士山・日光・銚子・房総の先まで）の外に出ました。")
+	elif Vector2(s.x, s.z).length() > 40000.0:
 		_finish("再現エリアの外へ", "滑空場から 40 km 以上離れました。")
 
 
@@ -501,6 +625,31 @@ func _poll_controls(dt: float) -> void:
 			ctl.yaw = jy
 
 
+# エアブレーキ：A で開く・Q で閉じる（押している間、約 1.5 秒で全開）。ゲームパッドは左トリガーの引き具合。
+# レバーは急には動かないので、目標の開度へ毎秒 2.5 の速さで近づける。曳航中は開かない
+func _update_airbrake(dt: float) -> void:
+	var towing := (tow != null and tow.attached) or (winch != null and winch.attached)
+	if towing:
+		brake_target = 0.0
+	else:
+		var d := (1.0 if Input.is_physical_key_pressed(KEY_A) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
+		if d != 0.0:
+			brake_target = clampf(brake_target + d * dt * 0.7, 0.0, 1.0)
+		var pads := Input.get_connected_joypads()
+		if not pads.is_empty():
+			var tr := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_LEFT)
+			if tr > 0.05 or _pad_brake:
+				brake_target = clampf((tr - 0.05) / 0.9, 0.0, 1.0)
+				_pad_brake = tr > 0.05
+	if shot_args.has("brake"):
+		return
+	s.brake = move_toward(s.brake, brake_target, dt * 2.5)
+
+
+var _pad_brake := false
+var _pad_throttle := false
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
@@ -516,9 +665,26 @@ func _unhandled_input(e: InputEvent) -> void:
 		var mm := e as InputEventMouseMotion
 		look.x -= mm.relative.x * 0.005
 		look.y = clampf(look.y - mm.relative.y * 0.004, -1.2, 1.2)
+	# ゲームパッドのボタンはキーに置き換える（Electron 版と同じ割り当て）：
+	# A＝エアブレーキ全開・閉、B＝索の切り離し、X＝エンジン、Y＝視点、スタート＝一時停止、LB／RB＝トリム
+	if e is InputEventJoypadButton:
+		var jb := e as InputEventJoypadButton
+		if not jb.pressed or not PAD_KEYS.has(jb.button_index):
+			return
+		_key_action(PAD_KEYS[jb.button_index], false)
+		return
 	if not (e is InputEventKey) or not e.pressed or e.echo:
 		return
-	var key := (e as InputEventKey).physical_keycode
+	_key_action((e as InputEventKey).physical_keycode, (e as InputEventKey).shift_pressed)
+
+
+const PAD_KEYS := {
+	JOY_BUTTON_A: KEY_B, JOY_BUTTON_B: KEY_R, JOY_BUTTON_X: KEY_E, JOY_BUTTON_Y: KEY_C,
+	JOY_BUTTON_START: KEY_P, JOY_BUTTON_LEFT_SHOULDER: KEY_BRACKETLEFT, JOY_BUTTON_RIGHT_SHOULDER: KEY_BRACKETRIGHT,
+}
+
+
+func _key_action(key: int, shift: bool) -> void:
 	if key == KEY_ESCAPE:
 		if active:
 			paused = not paused
@@ -542,8 +708,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			thermal_panel.visible = hud.visible
 		KEY_B:
 			if (tow == null or not tow.attached) and (winch == null or not winch.attached):
-				s.brake = 0.0 if s.brake > 0.0 else 1.0
-				_flash("エアブレーキ " + ("ON" if s.brake > 0.0 else "OFF"))
+				brake_target = 0.0 if brake_target > 0.0 else 1.0
+				_flash("エアブレーキ " + ("全開" if brake_target > 0.0 else "閉"))
 		KEY_R:
 			_detach(false)
 		KEY_E:
@@ -552,13 +718,13 @@ func _unhandled_input(e: InputEvent) -> void:
 				_flash("エンジン " + ("始動" if s.engine_on else "停止"))
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
 			FlightModel.clamp_trim(s, s.trim + (1.39 if key == KEY_BRACKETRIGHT else -1.39))
-			_flash("トリム %d km/h" % roundi(s.trim * 3.6))
+			_flash("トリム " + _spd(s.trim))
 		KEY_BACKSPACE:
 			reset_flight(true)
 		KEY_M:
 			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
 		KEY_V:
-			if (e as InputEventKey).shift_pressed:
+			if shift:
 				var path := FlightRecorder.save(recorder.clip(), "clip30s")
 				_flash(("直近 30 秒を保存しました：" + path.get_file()) if path != "" else "保存できる録画がまだありません")
 			elif not recorder.recording:
@@ -566,9 +732,14 @@ func _unhandled_input(e: InputEvent) -> void:
 				_flash("フライト録画を開始しました（V で停止・保存）")
 			else:
 				_stop_rec("")
+		KEY_L:
+			pattern_on = not pattern_on
+			_flash("場周ガイド " + ("ON" if pattern_on else "OFF"))
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
+			if menu_controls.has("guide"):
+				(menu_controls.guide as OptionButton).select(0 if settings.guide else 1)
 
 
 func _stop_rec(msg: String) -> void:
@@ -604,7 +775,13 @@ func _evaluate() -> void:
 		return
 	var where := "滑走路内（中心線から %d m、北端から %d m）" % [roundi(absf(td.cross)), roundi(750.0 - td.along)] if td.on_runway else "滑走路の外（場外着陸）"
 	var grade := "場外着陸" if not td.on_runway else ("ナイスランディング" if vs < 1.0 else ("着陸成功" if vs < 2.0 else "ハードランディング"))
-	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s" % [where, roundi(td.speed * 3.6), vs, t])
+	var pat := pattern_guide.summary()
+	if td.on_runway and str(settings.pattern) != "off":
+		# 接地目標（北端から 150 m）との差。RWY 18 は南向きなので along が大きいほど手前
+		var aim: float = PatternGuide.POINTS[4].along
+		var dd: float = td.along - aim
+		pat += ("\n" if pat != "" else "") + ("接地目標どおり" if absf(dd) < 15.0 else "接地目標の %d m %s" % [roundi(absf(dd)), "手前" if dd > 0.0 else "先"])
+	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s%s" % [where, roundi(td.speed * 3.6), vs, t, ("\n" + pat) if pat != "" else ""])
 
 
 func _finish(title: String, text: String) -> void:
@@ -613,6 +790,10 @@ func _finish(title: String, text: String) -> void:
 	result_shown = true
 	active = false
 	result_label.text = title + "\n\n" + text + "\n\nEsc：メニューへ　Backspace：もう一度"
+	track_view.visible = track.size() >= 2
+	if track_view.visible:
+		var pts := pattern_guide.pts if str(settings.pattern) != "off" else PackedVector3Array()
+		track_view.setup(mini_map.photo, mini_map.meta, track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
 	result_panel.visible = true
 
 
@@ -663,6 +844,24 @@ func _process(dt: float) -> void:
 	if sun_rays:
 		sun_rays.update(camera, sun.global_transform.basis.z.normalized(), sun.light_color, _sun_low, _twilight, dt)
 	clouds.update(s.time, dt)
+	_update_socks()
+	traffic.update(s.time, dt if active and not paused else 0.0)
+	var tp := traffic.positions()
+	mini_map.traffic = tp
+	if cockpits.has(s.type) and cockpits[s.type].screens:
+		cockpits[s.type].screens.traffic = tp
+	# FLARM の接近警報（500 m 以内・高度差 150 m 以内）：音と「何時の方向」
+	if active and not paused:
+		_flarm_t -= dt
+		for q in tp:
+			var d := Vector2(q.x - s.x, q.z - s.z)
+			if d.length() < 500.0 and absf(q.y - s.y) < 150.0 and _flarm_t <= 0.0:
+				_flarm_t = 2.0
+				if shot_args.has("dbgtraffic"): print("FLARM warn ", d.length())
+				sound.flarm_beep()
+				var clock := posmod(roundi(wrapf(atan2(d.x, -d.y) - s.heading, 0.0, TAU) / (TAU / 12.0)), 12)
+				_flash("FLARM：%d 時の方向 %d m に機体（%s）" % [12 if clock == 0 else clock, roundi(d.length()), "上" if q.y > s.y + 20.0 else "下" if q.y < s.y - 20.0 else "同じ高さ"])
+				break
 	grass.update(camera.global_position, 64 if shot_args.has("shot") else 3)
 	_update_guide(dt)
 	_update_hud()
@@ -680,7 +879,10 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			# コックピット
 			camera.fov = 72.0 / look.z
 			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
-			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x, 0.0), EULER_ORDER_YXZ)
+			# 旋回中は旋回する側へ顔を向ける（見張りと、場周で滑走路を目で追う動き）。地上・マウスで見回し中は向けない
+			var want := 0.0 if s.on_ground or dragging else clampf(s.bank * 0.8, -0.6, 0.6)
+			_turn_look += (want - _turn_look) * (1.0 - exp(-dt * 1.2))
+			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x - _turn_look, 0.0), EULER_ORDER_YXZ)
 		2:
 			# 外部：マウスで機体の周りを回る
 			var r := 18.0 * look.z
@@ -691,8 +893,13 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			camera.fov = 55.0
 			camera.look_at_from_position(cp, P, Vector3.UP)
 		3:
-			# 地上の観客視点（格納庫前）
-			var gp := Vector3(330.0, terrain.height(330.0, -300.0) + 1.7, -300.0)
+			# 地上の観客視点：滑走路の東の縁、ピストのテントの近くに立って見上げる（進入してくる機体が林に隠れにくい）。
+			# 以前の位置（x 330, z −300）は林の中で、木の幹に視界をふさがれていた
+			var hs3 := sin(FlightModel.RUNWAY_HEADING)
+			var hc3 := cos(FlightModel.RUNWAY_HEADING)
+			var gx := 530.0 * hs3 + 50.0 * hc3
+			var gz := -530.0 * hc3 + 50.0 * hs3
+			var gp := Vector3(gx, terrain.height(gx, gz) + 1.7, gz)
 			var d := gp.distance_to(P)
 			camera.fov = clampf(2.0 * atan(30.0 / maxf(d, 1.0)) * 57.3, 4.0, 60.0) / look.z
 			camera.look_at_from_position(gp, P, Vector3.UP)
@@ -743,15 +950,17 @@ func _update_hud() -> void:
 	var n := clampi(roundi(absf(vario) * 2.0), 0, 10)
 	bar = ("▲" if vario >= 0.0 else "▼").repeat(n)
 	var lines := PackedStringArray([
-		"速度  %3d km/h   トリム %d km/h" % [roundi((s.airspeed if tow != null and tow.attached else s.ias) * 3.6), roundi(s.trim * 3.6)],
-		"高度  %4d m（対地）  %4d m（標高）" % [roundi(agl), roundi(s.y)],
+		"速度  %s   トリム %s" % [_spd(s.airspeed if tow != null and tow.attached else s.ias, 3), _spd(s.trim)],
+		"高度  %s（対地）  %s（標高）" % [_alt(agl, 4), _alt(s.y + (s.x * s.x + s.z * s.z) / (2.0 * Terrain.R_EARTH), 4)],   # 地球の丸みで下げた分を戻して海抜に
 		"昇降  %+.1f m/s  %s" % [vario, bar],
 		"バンク %+3d°  機首方位 %03d°" % [roundi(rad_to_deg(s.bank)), posmod(roundi(rad_to_deg(s.heading)), 360)],
 	])
 	if s.stall > 0.3:
 		lines.append("！ 失速")
-	if s.brake > 0.0:
-		lines.append("エアブレーキ 開")
+	if s.time < break_note_until:
+		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
+	if s.brake > 0.01:
+		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
 	if s.type == "dimona":
 		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
@@ -770,14 +979,66 @@ func _update_hud() -> void:
 			"上昇気流を探そう" if not inside else \
 			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
-		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "■".repeat(nbar) + "□".repeat(12 - nbar)]
+		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "●".repeat(nbar) + "・".repeat(12 - nbar)]
 		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
+	_update_pattern(agl, hooked)
 	mini_map.show_thermals = settings.guide
 	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
 	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
 	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
+
+
+# 単位：メニューの「単位」で km/h・m か kt・ft（Electron 版と同じ。昇降計は m/s のまま）
+func _spd(v: float, w := 0) -> String:
+	var av := str(settings.units) == "aviation"
+	return ("%*d kt" if av else "%*d km/h") % [w, roundi(v * (1.944 if av else 3.6))]
+
+
+func _alt(h: float, w := 0) -> String:
+	var av := str(settings.units) == "aviation"
+	return ("%*d ft" if av else "%*d m") % [w, roundi(h * (3.281 if av else 1.0))]
+
+
+# 場周ガイド：曳航中と索切れ直後（10 秒）は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
+func _update_pattern(agl: float, hooked: bool) -> void:
+	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
+		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until   # 索切れ直後は判断の邪魔をしない
+	pattern_guide.visible = show
+	mini_map.zoom_in = show
+	mini_map.pattern_pts = pattern_guide.pts
+	pattern_panel.visible = show and hud.visible
+	if show:
+		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
+		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
+		# RWY 18 に対する風：向かい風・追い風と横風
+		var wf := deg_to_rad(float(settings.wind_dir))   # 吹いてくる方位
+		var rel := wf - FlightModel.TAKEOFF_HEADING
+		var head := float(settings.wind_speed) * cos(rel)
+		var cross := float(settings.wind_speed) * sin(rel)
+		var wtxt := "無風" if float(settings.wind_speed) < 0.5 else "%s %.0f m/s・横風 %.0f m/s%s" % ["向かい風" if head >= 0.0 else "追い風", absf(head), absf(cross), ("（右から）" if cross > 0.0 else "（左から）") if absf(cross) >= 0.5 else ""]
+		pattern_panel.text = pattern_guide.update(Vector3(s.x, s.y, s.z), agl, s.ias * 3.6, vt) + "\nRWY 18 の風：" + wtxt
+
+
+# 吹き流し：15 kt（7.7 m/s）で水平。乱気流の設定に応じて風速と向きが少し揺れる
+func _update_socks() -> void:
+	if socks.is_empty() or atmo == null:
+		return
+	var t := Time.get_ticks_msec() / 1000.0
+	var gust := 1.0 + float(settings.turbulence) * 0.3 * Atmo.noise1(t * 0.6, 7.0)
+	var ws := maxf(0.0, atmo.wind_speed * gust)
+	var lift := minf(1.0, ws / 7.7)
+	var to := atan2(atmo.wdx, -atmo.wdz) + float(settings.turbulence) * 0.12 * Atmo.noise1(t * 0.4, 11.0) * (1.0 - 0.5 * lift)
+	for sk in socks:
+		(sk.pivot as Node3D).rotation.y = -to + PI
+		var i := 0
+		for sg in sk.segs:
+			var p0: Vector3 = sg.p0
+			var d := p0.z
+			(sg.n as Node3D).position = Vector3(p0.x, p0.y - (1.0 - lift) * d * 0.9, d * (0.35 + 0.65 * lift) + 0.1 * (1.0 - lift))
+			(sg.n as Node3D).rotation = Vector3(-(1.0 - lift) * 1.1, 0.0, sin(t * 6.0 + i) * 0.05 * lift)
+			i += 1
 
 
 # ---------------- メニュー ----------------
@@ -810,6 +1071,13 @@ func _build_ui() -> void:
 	thermal_panel.add_theme_font_size_override("font_size", 16)
 	thermal_panel.position = Vector2(24, 250)
 	root.add_child(thermal_panel)
+	pattern_panel = thermal_panel.duplicate()
+	pattern_panel.position = Vector2(24, 370)
+	pattern_panel.add_theme_color_override("font_color", Color("#ffe9a0"))
+	pattern_panel.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	pattern_panel.add_theme_constant_override("outline_size", 5)
+	pattern_panel.visible = false
+	root.add_child(pattern_panel)
 	mini_map = MiniMap.new()
 	mini_map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mini_map.position = Vector2(-304, 140)
@@ -826,12 +1094,18 @@ func _build_ui() -> void:
 
 	result_panel = PanelContainer.new()
 	result_panel.set_anchors_preset(Control.PRESET_CENTER)
-	result_panel.position = Vector2(-340, -140)
+	result_panel.position = Vector2(-340, -300)
 	result_panel.custom_minimum_size = Vector2(680, 0)
+	var rbox := VBoxContainer.new()
+	rbox.add_theme_constant_override("separation", 10)
+	result_panel.add_child(rbox)
 	result_label = Label.new()
 	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	result_panel.add_child(result_label)
+	rbox.add_child(result_label)
+	track_view = TrackView.new()
+	track_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rbox.add_child(track_view)
 	result_panel.visible = false
 	root.add_child(result_panel)
 
@@ -853,16 +1127,23 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
 	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）"})
 	_option(grid, "mode", "発航", MODES)
-	_option(grid, "hour", "時刻", {9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時"})
+	_option(grid, "hour", "時刻", {7.5: "7 時半（朝）", 9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時", 16.3: "16 時 20 分（冬は夕焼け）"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})
-	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
-	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
+	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s", 12.0: "12 m/s（強風）"})
+	_option(grid, "turbulence", "乱気流", {0.0: "なし", 0.5: "弱い", 1.0: "普通", 1.8: "強い"})
+	_option(grid, "thermals", "上昇気流の強さ", {0.0: "なし", 0.7: "弱い", 1.0: "普通", 1.5: "強い"})
+	_option(grid, "thermal_mode", "上昇気流の出方", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
+	_option(grid, "pattern", "場周ガイド（RWY 18）", {"east": "東側の経路（左回り）", "west": "西側の経路（右回り）", "off": "表示しない"})
+	_option(grid, "traffic", "ほかのグライダー", {0: "なし", 3: "3 機", 6: "6 機"})
+	_option(grid, "guide", "上昇気流ガイド（G）", {true: "表示する", false: "表示しない（雲を頼りに）"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
+	_option(grid, "stream", "8 km より外の写真", {true: "ネットから取得（写真 約 2〜4 m/画素）", false: "同梱のみ（約 31 m/画素、通信なし）"})
+	_option(grid, "units", "単位", {"metric": "km/h・m", "aviation": "kt・ft"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
 	var start := Button.new()
 	start.text = "フライトを始める　↗"
@@ -871,6 +1152,12 @@ func _build_ui() -> void:
 		if _relaunch_if_needed():
 			return
 		_apply_quality()
+		if photo_stream:
+			photo_stream.set_enabled(bool(settings.stream))
+		if photo_stream2:
+			photo_stream2.set_enabled(bool(settings.stream))
+		if gsi_buildings:
+			gsi_buildings.set_enabled(bool(settings.stream))
 		reset_flight(true))
 	box.add_child(start)
 	# 高解像度の航空写真（国土地理院のタイルをこのアプリが取得して保存。初回だけ、1〜3 分）
@@ -891,12 +1178,12 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
 	var credit := Label.new()
-	credit.text = "地図：国土地理院（航空写真・DEM5A）、© OpenStreetMap contributors（ODbL）、国交省 PLATEAU、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
+	credit.text = "地図：国土地理院（航空写真・DEM5A・DEM10B）、© OpenStreetMap contributors（ODbL）、国交省 PLATEAU、ESA WorldCover、Terrain Tiles　エンジン：Godot Engine（MIT）\n出典とライセンスの全文は licenses/ フォルダ。体験用の簡易モデルで、実機訓練には使えません。"
 	credit.add_theme_font_size_override("font_size", 13)
 	credit.modulate = Color(1, 1, 1, 0.6)
 	box.add_child(credit)
@@ -921,11 +1208,12 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 	var keys := items.keys()
 	for i in keys.size():
 		ob.add_item(items[keys[i]], i)
-		if str(keys[i]) == str(settings[key]):
-			ob.select(i)
+		var num := typeof(keys[i]) in [TYPE_INT, TYPE_FLOAT] and typeof(settings[key]) in [TYPE_INT, TYPE_FLOAT]
+		if (num and is_equal_approx(float(keys[i]), float(settings[key]))) or (not num and str(keys[i]) == str(settings[key])):
+			ob.select(i)   # 保存した設定は JSON で読み直すと数が小数になるので、数どうしは値で比べる
 	ob.item_selected.connect(func(i: int) -> void:
 		settings[key] = keys[i]
-		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode"]:
+		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern", "traffic", "thermals", "turbulence"]:
 			reset_flight(false))
 	grid.add_child(ob)
 	menu_controls[key] = ob
@@ -980,6 +1268,8 @@ func _apply_quality() -> void:
 			m.set_shader_parameter("relief", 0.0)
 		if shot_args.has("noforest"):
 			m.set_shader_parameter("forest_steps", 0)
+		if shot_args.has("nomid"):
+			m.set_shader_parameter("mid_on", 0.0)   # 画面確認用：50 km 四方の写真を使わず関東の写真で描く
 	grass.set_quality(0 if shot_args.has("nograss") else q)
 	grass.sync_params(terrain.materials[0], Vector2.ZERO if atmo == null else Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	_apply_golden()
@@ -1021,11 +1311,25 @@ func _screenshot_tick(dt: float) -> void:
 		look = Vector3(lv[0], lv[1], lv[2] if lv.size() > 2 else 1.0)
 	if shot_args.has("pitch") and active:
 		ctl.pitch = float(shot_args.pitch)
+	if shot_args.has("brake") and active:   # 画面確認用：エアブレーキ（0〜1）
+		s.brake = float(shot_args.brake)
+	if shot_args.has("roll") and active:   # 画面確認用：補助翼を当て続ける（−1〜1、正で右）
+		ctl.roll = float(shot_args.roll)
 	var after := float(shot_args.get("after", "3"))
 	if shot_time >= after:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(shot_args.shot)
 		if shot_args.has("rec-test"):
 			print("rec saved: ", FlightRecorder.save(recorder.clip(), "clip30s"))
+		if terrain.kanto:
+			terrain.kanto.print_stats()
+		if photo_stream:
+			print("photo stream slots loaded: ", photo_stream.loaded_count, " z16: ", photo_stream2.loaded_count if photo_stream2 else -1)
+		if gsi_buildings:
+			print("gsi buildings=", gsi_buildings.total)
+		if auto_scenery:
+			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
+		if shot_args.has("dbgtraffic"):
+			print("traffic ", traffic.positions(), " heading ", s.heading)
 		print("screenshot ", shot_args.shot, " prims=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws=", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " t=", s.time, " pos=", Vector3(s.x, s.y, s.z), " ias=", s.ias * 3.6, " agl=", s.y - terrain.height(s.x, s.z))
 		get_tree().quit()

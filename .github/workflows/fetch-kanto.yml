@@ -1,0 +1,33 @@
+# 関東一円と富士山の航空写真・標高（地理院タイル ズーム 12、約 31 m）を取得し、32 km 四方のタイルにして godot/data/kanto/ に置き、そのブランチにコミットします。
+# クラウドの作業環境からは国土地理院に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+name: Fetch Kanto terrain
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['godot/tools/fetch_kanto.py', '.github/workflows/fetch-kanto.yml']
+concurrency:
+  group: fetch-kanto-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow numpy
+      - run: python godot/tools/fetch_kanto.py
+      - name: Commit godot/data/kanto
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add godot/data/kanto
+          git diff --cached --quiet && exit 0
+          git commit -m "関東一円と富士山の航空写真・標高を更新（出典：国土地理院 地理院タイル）"
+          git pull --rebase
+          git push

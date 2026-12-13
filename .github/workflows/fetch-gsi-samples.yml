@@ -1,0 +1,29 @@
+# 試験用の見本（古河の市街 3 km 四方の建物ベクトルタイルと航空写真）を国土地理院から取得し、godot/tests/fixtures/gsi/ にコミットします。
+# クラウドの作業環境からは国土地理院に届かないため、ここで取得します。スクリプトを変えて push したときか、手動で動きます。
+name: Fetch GSI test samples
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['godot/tools/fetch_gsi_samples.py', '.github/workflows/fetch-gsi-samples.yml']
+concurrency:
+  group: fetch-gsi-samples-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 godot/tools/fetch_gsi_samples.py
+      - name: Commit samples
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add godot/tests/fixtures/gsi
+          git diff --cached --quiet && exit 0
+          git commit -m "試験用の見本（古河の建物ベクトルタイル・航空写真、出典：国土地理院）"
+          git pull --rebase
+          git push
