@@ -1,8 +1,8 @@
 # 都心・大宮・横浜などの街並みと、関東一円の高い建物・駅舎（OpenStreetMap の形と高さ、data/kanto/skyline.bin）。
 # 地理院のベクトルタイルの建物（gsi_buildings.gd、近く 1〜3 km だけ・高さは推定）より遠くまで、実際の高さで描くので、
 # 関宿の上空からも地平線に新宿・池袋・大宮・幕張などのビル群が見える。
-#   - 低め（45 m 未満）：画質に応じて 6〜20 km まで
-#   - 高層（45 m 以上）：25〜80 km まで（地球の丸みで沈むのは地面の高さ terrain.height に入っている）
+#   - 低め（45 m 未満）：画質に応じて 4〜14 km まで
+#   - 高層（45 m 以上）：20〜70 km まで（地球の丸みで沈むのは地面の高さ terrain.height に入っている）
 #   - 東京スカイツリー・東京タワーは形を作って置く（OSM の同じ場所の塔は使わない）
 # 同じ建物を地理院のタイルからも作らないよう、gsi_buildings.gd は covers() で重なりを確かめて飛ばす。
 # 取得：tools/fetch_skyline.py（Actions fetch-skyline.yml）。出典：© OpenStreetMap contributors（ODbL 1.0）
@@ -211,9 +211,9 @@ func _one(loc: PackedVector2Array, h: float, kind: int, c: Vector2, e: Array) ->
 		return
 	var glass := h >= 80.0 and hs < 0.7
 	var wl: Array = WALL_GLASS if glass else WALL_OFFICE
-	var wc := GsiBuildings._hex(wl[int(hs * 997.0) % wl.size()], 0.62 if glass else 0.58)
+	var wc := GsiBuildings._hex(wl[int(hs * 997.0) % wl.size()], 0.72 if glass else 0.78)
 	if kind == 1:
-		wc = GsiBuildings._hex(0xc4c0b6, 0.6)
+		wc = GsiBuildings._hex(0xc4c0b6, 0.75)
 	var along := 0.0
 	# 窓：低い建物は 1 階 3.4 m、高層はガラスの帯を細かく（窓のテクスチャを縦に詰める）
 	var vstep := FLOOR if not glass else 2.4
@@ -270,8 +270,8 @@ func _one(loc: PackedVector2Array, h: float, kind: int, c: Vector2, e: Array) ->
 
 
 func _attach() -> void:
-	var near_end: float = [6000.0, 10000.0, 15000.0, 20000.0][quality]
-	var far_end: float = [25000.0, 40000.0, 60000.0, 80000.0][quality]
+	var near_end: float = [4000.0, 7000.0, 10000.0, 14000.0][quality]
+	var far_end: float = [20000.0, 35000.0, 50000.0, 70000.0][quality]
 	for e in _result:
 		var key: Vector3i = e[0]
 		var arr := []
