@@ -57,6 +57,11 @@ func _fix_materials(mesh: Mesh, building_quality := -1) -> void:
 	if mesh == null:
 		return
 	for i in mesh.get_surface_count():
+		# 送電線（Electron 版では 1 画素の線＋距離で薄くする専用の材質。glTF には白い材質で入る）：
+		# そのままだと日に照らされて白・橙に光る帯になるので、暗い灰色で距離とともに消える材質にする
+		if mesh is ArrayMesh and (mesh as ArrayMesh).surface_get_primitive_type(i) in [Mesh.PRIMITIVE_LINES, Mesh.PRIMITIVE_LINE_STRIP]:
+			mesh.surface_set_material(i, _wire_material())
+			continue
 		var mat := mesh.surface_get_material(i)
 		if not (mat is BaseMaterial3D):
 			continue
@@ -84,6 +89,31 @@ func _fix_materials(mesh: Mesh, building_quality := -1) -> void:
 				m.cull_mode = BaseMaterial3D.CULL_DISABLED
 			_fixed[mat] = m
 		mesh.surface_set_material(i, _fixed[mat])
+
+
+var _wire_mat: ShaderMaterial = null
+
+
+func _wire_material() -> ShaderMaterial:
+	if _wire_mat:
+		return _wire_mat
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec3 col = vec3(0.045, 0.054, 0.063);
+varying float dist;
+void vertex() { dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz); }
+void fragment() {
+	// 実物の電線は 2 km 先ではほぼ見えない。1 画素の線が遠くで重なって帯にならないよう距離で消す
+	float a = 0.75 * (1.0 - smoothstep(200.0, 1500.0, dist));
+	if (a < 0.01) { discard; }
+	ALBEDO = col;
+	ALPHA = a;
+}
+"""
+	_wire_mat = ShaderMaterial.new()
+	_wire_mat.shader = sh
+	return _wire_mat
 
 
 # 建物の材質（shaders/building.gdshader）。素材が無ければ null（従来の材質のまま）
