@@ -25,7 +25,7 @@
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
 | `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナと Extra は回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
 | `scripts/sim_audio.gd` | 効果音（風切り音・バリオ・エンジン・車輪・バフェット・索の離脱音）。音源ファイルは使わず起動時に合成 |
-| `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす。機体は Duo Discus T・Super Dimona・Extra 330LX（曲技機、尾輪式なので地上では尾を下げて見せ、前席は空席） |
+| `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす。機体は Duo Discus T・Super Dimona・Extra 330LX（曲技機、尾輪式なので地上では尾を下げて見せ、前席は空席。横転・宙返りができ、追尾カメラは飛行方向の後ろから追う） |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |
 | `shaders/` | 地面（航空写真）と遠景（土地被覆の色分け） |
 | `data/` | `assets/data` から写した地図と機体（`node godot/tools/sync_data.mjs` で更新） |

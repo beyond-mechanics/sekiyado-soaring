@@ -42,6 +42,7 @@ class Aircraft:
 	var power := 0.0
 	var propEff := 0.0
 	var staticThrust := 0.0
+	var aerobatic := false   # 横転・宙返りができる（曲技機）
 
 
 static func aircraft(type: String) -> Aircraft:
@@ -56,7 +57,7 @@ static func aircraft(type: String) -> Aircraft:
 		# Extra 330LX（曲技機、315 hp）。src/sim/flight.js の AIRCRAFT.extra と同じ値
 		v = {"name": "Extra 330LX（曲技機）", "mass": 870, "S": 10.7, "span": 7.5, "CLa": 4.6, "alpha0": 0.0, "CLmax": 1.25,
 			"CD0": 0.031, "k": 0.081, "CLhi": 0.9, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.0, "trim": 50, "vne": 113, "gearH": 1.12, "groundAlpha": 0.10,
-			"mu": 0.05, "brakeMu": 0.4, "rollRate": 3.5, "rollTau": 0.12, "power": 235000, "propEff": 0.8, "staticThrust": 6500}
+			"mu": 0.05, "brakeMu": 0.4, "rollRate": 3.5, "rollTau": 0.12, "power": 235000, "propEff": 0.8, "staticThrust": 6500, "aerobatic": true}
 	else:
 		v = {"name": "Duo Discus T（複座）", "mass": 620, "S": 16.4, "span": 20, "CLa": 5.6, "alpha0": -0.045, "CLmax": 1.5,
 			"CD0": 0.00874, "k": 0.01414, "CLhi": 1.0, "kHi": 0.04, "CLlo": 0.4, "kLo": 0.025, "CDbrake": 0.08, "trim": 25, "vne": 69.4, "gearH": 0.95, "groundAlpha": 0.06,
@@ -118,6 +119,10 @@ class Input3:
 
 
 static var _wind := Atmo.Wind.new()
+
+
+static func wrap_pi(x: float) -> float:
+	return x - TAU * floorf((x + PI) / TAU)
 
 
 static func profile_cd(a: Aircraft, CL: float) -> float:
@@ -294,7 +299,7 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		var wl := atmo.lift(s.x - rgx * hs, s.z - rgz * hs, maxf(0.0, agl), s.time)
 		var wr := atmo.lift(s.x + rgx * hs, s.z + rgz * hs, maxf(0.0, agl), s.time)
 		var disturb := (wl - wr) / a.span + wind.roll
-		if assist:
+		if assist and not a.aerobatic:
 			var target := input.roll * 0.95
 			var b0 := s.bank
 			s.bank += (target - s.bank) * minf(1.0, dt * 1.6 * effV) + disturb * 0.3 * dt
@@ -307,7 +312,13 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		# 失速時は片翼が落ちる
 		if stall > 0.4:
 			s.bank += sin(s.time * 0.7 + 1.3) * stall * 0.9 * dt
-		s.bank = maxf(-1.35, minf(1.35, s.bank))
+		# 曲技機は横転できる（傾きは ±π で一周）。ほかは ±77° で止める
+		var aerobatic: bool = a.aerobatic
+		if aerobatic:
+			s.bank = wrap_pi(s.bank)
+		else:
+			s.bank = maxf(-1.35, minf(1.35, s.bank))
+		var hv0 := atan2(ax, -az)
 
 		# 右方向ベクトル r = v × up、揚力方向 = (r × v)·cos(bank) + r·sin(bank)
 		var rx := -vz
@@ -345,9 +356,16 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		V = _hypot3(ax, ay, az)
 		s.airspeed = V
 		s.ias = V * sigma
-		s.heading = atan2(ax, -az) + s.beta
+		var hv1 := atan2(ax, -az)
+		s.heading = hv1 + s.beta
 		var gamma := asin(maxf(-1.0, minf(1.0, ay / maxf(V, 0.1))))
-		s.pitch = gamma + s.alpha - 0.03
+		if aerobatic:
+			# 宙返りの頂点（真上・真下を越える）で飛行方向の水平成分が反転したら、傾きの基準も裏返る（bank + π）
+			if absf(wrap_pi(hv1 - hv0)) > PI / 2.0 and absf(gamma) > 1.0:
+				s.bank = wrap_pi(s.bank + PI)
+			s.pitch = gamma + (s.alpha - 0.03) * cos(s.bank)   # 背面では迎角の分だけ機首が下がる
+		else:
+			s.pitch = gamma + s.alpha - 0.03
 		s.max_agl = maxf(s.max_agl, agl)
 
 		# 接地判定

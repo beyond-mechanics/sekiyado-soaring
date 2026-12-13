@@ -880,7 +880,7 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			camera.fov = 72.0 / look.z
 			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
 			# 旋回中は旋回する側へ顔を向ける（見張りと、場周で滑走路を目で追う動き）。地上・マウスで見回し中は向けない
-			var want := 0.0 if s.on_ground or dragging else clampf(s.bank * 0.8, -0.6, 0.6)
+			var want := 0.0 if s.on_ground or dragging or absf(s.bank) > 1.4 else clampf(s.bank * 0.8, -0.6, 0.6)
 			_turn_look += (want - _turn_look) * (1.0 - exp(-dt * 1.2))
 			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x - _turn_look, 0.0), EULER_ORDER_YXZ)
 		2:
@@ -908,11 +908,22 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			var dist := 22.0 * look.z
 			var yaw := s.heading + look.x
 			var target := Vector3(P.x - sin(yaw) * dist * cos(look.y + 0.12), P.y + 5.0 + sin(look.y + 0.12) * dist, P.z + cos(yaw) * dist * cos(look.y + 0.12))
+			var ahead := Vector3(P.x + sin(s.heading) * 12.0, P.y + 1.0, P.z - cos(s.heading) * 12.0)
+			if s.a.aerobatic:
+				# 曲技機：飛行方向（上下も含む）の後ろから追う。宙返りの頂点で機首方位が反転してもカメラが跳ばない
+				var vd := Vector3(s.vx, s.vy, s.vz)
+				vd = vd.normalized() if vd.length() > 1.0 else Vector3(sin(s.heading), 0, -cos(s.heading))
+				vd = vd.rotated(Vector3.UP, -look.x)
+				target = P - vd * dist * cos(look.y + 0.12) + Vector3.UP * (5.0 + sin(look.y + 0.12) * dist)
+				ahead = P + vd * 12.0
 			target.y = maxf(target.y, terrain.height(target.x, target.z) + 1.2)
 			var cp := camera.position.lerp(target, 1.0 - exp(-dt * 4.0))
 			if camera.position.distance_to(target) > 200.0:
 				cp = target
-			camera.look_at_from_position(cp, Vector3(P.x + sin(s.heading) * 12.0, P.y + 1.0, P.z - cos(s.heading) * 12.0), Vector3.UP)
+			var cam_up := Vector3.UP
+			if s.a.aerobatic and absf((ahead - cp).normalized().y) > 0.95:
+				cam_up = plane.basis.y   # 真上・真下を見るときは機体の上を画面の上に
+			camera.look_at_from_position(cp, ahead, cam_up)
 
 
 func _draw_lines(plane: AircraftVisual) -> void:
@@ -1131,7 +1142,7 @@ func _build_ui() -> void:
 	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
-	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h）"})
+	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h・横転と宙返りができる）"})
 	_option(grid, "mode", "発航", MODES)
 	_option(grid, "hour", "時刻", {7.5: "7 時半（朝）", 9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時", 16.3: "16 時 20 分（冬は夕焼け）"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})

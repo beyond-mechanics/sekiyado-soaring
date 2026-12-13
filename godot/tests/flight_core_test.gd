@@ -4,7 +4,7 @@
 # まとめて動かすときは godot/tests/run.sh。
 extends SceneTree
 
-const NAMES := ["glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "extra_takeoff_dash",
+const NAMES := ["glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "extra_takeoff_dash", "extra_roll_loop",
 	"aerotow_release", "winch_assist", "winch_manual_release", "thermal_lifecycle"]
 # 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]（UE5 版の C++ と同じ基準）
 const TOL_POS := 0.05
