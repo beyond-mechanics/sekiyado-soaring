@@ -968,6 +968,13 @@ func _update_hud() -> void:
 	])
 	if s.stall > 0.3:
 		lines.append("！ 失速")
+	if not s.on_ground and s.ias > s.a.vne:
+		lines.append("！ 超過禁止速度（VNE %s）を超えています。機首を上げ、%sゆっくり減速" % [_spd(s.a.vne), "スロットルを絞って" if s.a.power > 0.0 else "エアブレーキは控えめに、"])
+	# 荷重：曲技機は常に、ほかは 1 G から大きく外れたときだけ出す。制限荷重の目安は Extra 330LX の 1 人乗り ±10 G、グライダー・モーターグライダーは実用類別の +5.3/−2.65 G
+	var g_lim := Vector2(-10.0, 10.0) if s.a.aerobatic else Vector2(-2.65, 5.3)
+	if not s.on_ground and (s.a.aerobatic or absf(s.g - 1.0) > 1.0):
+		var over := s.g > g_lim.y or s.g < g_lim.x
+		lines.append("荷重 %+.1f G%s" % [s.g, "  ！ 制限荷重（%+.1f / %+.1f G）を超えています" % [g_lim.y, g_lim.x] if over else ""])
 	if s.time < break_note_until:
 		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
