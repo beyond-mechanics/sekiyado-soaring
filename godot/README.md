@@ -73,7 +73,7 @@ JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与
 
 ## 同梱の航空写真と遠くの地形
 
-- 滑走路周辺（約 2×3 km）約 0.5 m/画素、8 km 四方 約 1.9 m/画素、遠景の 50 km 四方 約 16 m/画素の航空写真を同梱しています
+- 滑走路周辺（約 2×3 km）約 0.5 m/画素、そのまわりの場周経路・最終進入の範囲（約 3.6×5.6 km、`data/terrain_ring.jpg`、`tools/fetch_gsi_ring.py`）約 1 m/画素、8 km 四方 約 1.9 m/画素、遠景の 50 km 四方 約 16 m/画素の航空写真を同梱しています
   （国土地理院 地理院タイルを加工。`tools/fetch_gsi_near.py`・`tools/fetch_gsi_mid.py` を GitHub Actions の `fetch-gsi-near.yml`・`fetch-gsi-mid.yml` で実行して取得）。
 - 地形は約 300 km 四方の遠景の外側に、約 800 km 四方の最遠景（`data/outer_dem.bin`、約 1.6 km 間隔）があります。
   日本アルプス・八ヶ岳・会津の山々・太平洋の海岸線まで地平線に見えます。色は標高から（海・平地・山の森・2300 m より上の雪）。
