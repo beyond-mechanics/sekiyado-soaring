@@ -50,15 +50,24 @@ func build(a: Atmo, h: Callable, quality: int, sun: Vector3) -> void:
 		# 綿のかたまりは小さめ・多めにして、玉が積み重なったように見えないようにする
 		# 横に広く（積雲は高さより幅が広い）、4 分の 1 の綿は雲底に並べて平らな底を広くとる
 		var R: float = c.size * 0.66
+		# 雲底の綿はひまわりの種の並び（黄金角）で円の中に均等に敷く。乱数で置くと下から見たとき
+		# 真ん中に空が抜けて、雲がドーナツの輪のように見えることがあった
+		var nb: int = (per + 3) / 4
+		var a0 := _rnd() * TAU
 		for i in per:
 			var ang := _rnd() * TAU
 			var rn := sqrt(_rnd())
+			var base_puff := i % 4 == 0
+			if base_puff:
+				var j: int = i / 4
+				rn = sqrt((float(j) + 0.5) / float(nb)) * 0.8
+				ang = a0 + float(j) * 2.39996
 			var r: float = rn * R
 			var dome := sqrt(maxf(0.0, 1.0 - rn * rn * 0.9))
 			var hr: float = pow(_rnd(), 1.25) * dome
-			if i % 4 == 0:
+			if base_puff:
 				hr = _rnd() * 0.06
-			var s: float = c.size * (0.44 + _rnd() * 0.2) * (1.0 - 0.3 * hr)
+			var s: float = c.size * (0.44 + _rnd() * 0.2) * (1.0 - 0.3 * hr) * (1.15 if base_puff else 1.0)
 			puffs.append({"c": c, "dx": cos(ang) * r, "dz": sin(ang) * r, "y": g0 + hr * c.tall + s * 0.22, "s": s, "hr": hr, "rot": _rnd() * TAU, "b": g0})
 	mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
