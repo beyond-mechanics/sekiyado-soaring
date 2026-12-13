@@ -14,6 +14,7 @@
 | `scripts/kanto_terrain.gd` | 関東一円と富士山（東西約 224 km × 南北約 256 km）の地形。約 31 m の標高（`data/kanto/dem_*.bin`）を 32 km → 2 km 四方の四分木で、カメラに近いほど細かく描く。写真は `data/kanto/kanto_photo.jpg`（Texture2DArray）。取り直しは `tools/fetch_kanto.py`（Actions の `fetch-kanto.yml`） |
 | `scripts/photo_stream.gd` | 機体の周り（約 8〜16 km 四方）の航空写真を、飛行中に地理院タイル（ズーム 15、約 4 m/画素。すぐ周りの 3〜4 km 四方はズーム 16、約 2 m/画素）から取得して差し込む。取得したタイルは `user://gsi_cache/` に保存。メニューの「8 km より外の航空写真」で切れる |
 | `scripts/gsi_buildings.gd` | 8 km 四方の外の建物を、国土地理院の最適化ベクトルタイル（建築物、ズーム 16）から飛行中に取得し、実際の形で立体にする（壁・窓・屋根の作り方は 8 km 四方の中と同じ。高さは種類と面積から推定）。試験用の見本は `tests/fixtures/gsi/`（`tools/fetch_gsi_samples.py`） |
+| `scripts/city_skyline.gd` | 都心・大宮・横浜などの街並み（4 階以上）と関東一円の高い建物（25 m・8 階以上）・駅舎を、OpenStreetMap の実際の輪郭と高さで描く（`data/kanto/skyline.bin`、`tools/fetch_skyline.py` を Actions `fetch-skyline.yml` で）。高層は画質に応じて 25〜80 km 先まで見える。東京スカイツリー・東京タワーは形を作って置く。同じ建物は `gsi_buildings.gd` では作らない |
 | `scripts/auto_scenery.gd` | 8 km 四方の外に、土地被覆と航空写真の色から木（通信できないときは家も）を自動で置く（機体の周り 1.2〜3.5 km） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
