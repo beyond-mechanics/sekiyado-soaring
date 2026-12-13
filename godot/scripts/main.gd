@@ -541,6 +541,13 @@ func _physics_process(dt: float) -> void:
 	_update_airbrake(dt)
 	if s.type == "dimona":
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
+		# ゲームパッドの右トリガー＝スロットル（一度引いたら以後はトリガーの位置どおり）
+		var pads := Input.get_connected_joypads()
+		if not pads.is_empty():
+			var rt := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_RIGHT)
+			if rt > 0.02 or _pad_throttle:
+				_pad_throttle = true
+				s.throttle = clampf(rt, 0.0, 1.0)
 	if tow != null and tow.attached:
 		if Tow.step(tow, s, dt, height):
 			_detach(true)
@@ -609,7 +616,7 @@ func _poll_controls(dt: float) -> void:
 			ctl.yaw = jy
 
 
-# エアブレーキ：A で開く・Q で閉じる（押している間、約 1.5 秒で全開）。ゲームパッドは右トリガーの引き具合。
+# エアブレーキ：A で開く・Q で閉じる（押している間、約 1.5 秒で全開）。ゲームパッドは左トリガーの引き具合。
 # レバーは急には動かないので、目標の開度へ毎秒 2.5 の速さで近づける。曳航中は開かない
 func _update_airbrake(dt: float) -> void:
 	var towing := (tow != null and tow.attached) or (winch != null and winch.attached)
@@ -621,7 +628,7 @@ func _update_airbrake(dt: float) -> void:
 			brake_target = clampf(brake_target + d * dt * 0.7, 0.0, 1.0)
 		var pads := Input.get_connected_joypads()
 		if not pads.is_empty():
-			var tr := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_RIGHT)
+			var tr := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_LEFT)
 			if tr > 0.05 or _pad_brake:
 				brake_target = clampf((tr - 0.05) / 0.9, 0.0, 1.0)
 				_pad_brake = tr > 0.05
@@ -631,6 +638,7 @@ func _update_airbrake(dt: float) -> void:
 
 
 var _pad_brake := false
+var _pad_throttle := false
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -648,9 +656,26 @@ func _unhandled_input(e: InputEvent) -> void:
 		var mm := e as InputEventMouseMotion
 		look.x -= mm.relative.x * 0.005
 		look.y = clampf(look.y - mm.relative.y * 0.004, -1.2, 1.2)
+	# ゲームパッドのボタンはキーに置き換える（Electron 版と同じ割り当て）：
+	# A＝エアブレーキ全開・閉、B＝索の切り離し、X＝エンジン、Y＝視点、スタート＝一時停止、LB／RB＝トリム
+	if e is InputEventJoypadButton:
+		var jb := e as InputEventJoypadButton
+		if not jb.pressed or not PAD_KEYS.has(jb.button_index):
+			return
+		_key_action(PAD_KEYS[jb.button_index], false)
+		return
 	if not (e is InputEventKey) or not e.pressed or e.echo:
 		return
-	var key := (e as InputEventKey).physical_keycode
+	_key_action((e as InputEventKey).physical_keycode, (e as InputEventKey).shift_pressed)
+
+
+const PAD_KEYS := {
+	JOY_BUTTON_A: KEY_B, JOY_BUTTON_B: KEY_R, JOY_BUTTON_X: KEY_E, JOY_BUTTON_Y: KEY_C,
+	JOY_BUTTON_START: KEY_P, JOY_BUTTON_LEFT_SHOULDER: KEY_BRACKETLEFT, JOY_BUTTON_RIGHT_SHOULDER: KEY_BRACKETRIGHT,
+}
+
+
+func _key_action(key: int, shift: bool) -> void:
 	if key == KEY_ESCAPE:
 		if active:
 			paused = not paused
@@ -690,7 +715,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_M:
 			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
 		KEY_V:
-			if (e as InputEventKey).shift_pressed:
+			if shift:
 				var path := FlightRecorder.save(recorder.clip(), "clip30s")
 				_flash(("直近 30 秒を保存しました：" + path.get_file()) if path != "" else "保存できる録画がまだありません")
 			elif not recorder.recording:
