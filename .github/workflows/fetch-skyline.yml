@@ -1,0 +1,32 @@
+# 関東の高い建物・駅舎の形と高さを OpenStreetMap（Overpass API）から取得して godot/data/kanto/skyline.bin を作り、そのブランチにコミットします。
+# クラウドの作業環境からは Overpass に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+name: Fetch city skyline
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['godot/tools/fetch_skyline.py', '.github/workflows/fetch-skyline.yml']
+concurrency:
+  group: fetch-skyline-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python godot/tools/fetch_skyline.py
+      - name: Commit godot/data/kanto/skyline
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add godot/data/kanto/skyline.bin godot/data/kanto/skyline.json
+          git diff --cached --quiet && exit 0
+          git commit -m "関東の高い建物・駅舎の形と高さを更新（出典：© OpenStreetMap contributors, ODbL）"
+          git pull --rebase
+          git push
