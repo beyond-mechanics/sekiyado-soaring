@@ -15,6 +15,7 @@ var wsize := 0.0
 var wseg := 128
 var wh := PackedFloat64Array()
 # 滑走路周辺の詳細域
+var ring_json := {}   # 滑走路のまわりの約 1 m/画素の写真の範囲（ring.json）。無ければ空
 var dxmin := 0.0
 var dzmin := 0.0
 var dwidth := 0.0
@@ -222,7 +223,7 @@ func build(quality: int) -> void:
 		m.shader = load("res://shaders/ground.gdshader")
 		var tex: Texture2D = load(DATA + tex_file)
 		# アプリの中で取得した高解像度の写真（hires_photo.gd）があれば置き換える。軽量では詳細域だけは同梱のまま（メモリ節約）
-		if hires.size() > 0:
+		if hires.size() > 0 and tex_file != "terrain_ring.jpg":
 			var kind := "detail" if tex_file == "terrain_detail.jpg" else "wide"
 			var ht: Texture2D = HiresPhoto.texture(kind) if (kind == "wide" or quality >= 1) else null
 			if ht:
@@ -238,7 +239,10 @@ func build(quality: int) -> void:
 		m.set_shader_parameter("photo_texel", Vector2(1.0 / tex.get_width(), 1.0 / tex.get_height()))
 		# 森の立体化（画質「高」以上）：写真の UV と m の比、土地被覆（樹林だけに効かせる）
 		var detail := tex_file == "terrain_detail.jpg"
-		m.set_shader_parameter("uv_per_m", Vector2(1.0 / dwidth, 1.0 / ddepth) if detail else Vector2(1.0 / wsize, 1.0 / wsize))
+		var uvpm := Vector2(1.0 / dwidth, 1.0 / ddepth) if detail else Vector2(1.0 / wsize, 1.0 / wsize)
+		if tex_file == "terrain_ring.jpg":
+			uvpm = Vector2(1.0 / float(ring_json.width), 1.0 / float(ring_json.depth))
+		m.set_shader_parameter("uv_per_m", uvpm)
 		m.set_shader_parameter("forest_steps", 0 if quality < 2 else (12 if quality == 2 else 16))
 		if landcover.has("grids"):
 			m.set_shader_parameter("lc_mid", load(DATA + "landcover_mid.png"))
@@ -254,8 +258,22 @@ func build(quality: int) -> void:
 		return m
 	# 詳細域（航空写真 約 1 m/画素）
 	add_child(_grid_mesh("詳細地形", dxmin, dzmin, dwidth, ddepth, dsegx, dsegz, photo_mat.call("terrain_detail.jpg"), Rect2()))
-	# 8 km 四方（詳細域はくり抜く）
-	add_child(_grid_mesh("広域地形", wxmin, wzmin, wsize, wsize, wseg, wseg, photo_mat.call("terrain_wide.jpg"), Rect2(dxmin, dzmin, dwidth, ddepth)))
+	# 滑走路のまわり（場周経路・最終進入、約 1 m/画素、tools/fetch_gsi_ring.py）。8 km 四方のマス目にそろえた範囲に貼り、詳細域はくり抜く
+	var wide_hole := Rect2(dxmin, dzmin, dwidth, ddepth)
+	ring_json = _json("ring.json") if ResourceLoader.exists(DATA + "terrain_ring.jpg") else {}
+	if ring_json.has("width"):
+		var cell := wsize / wseg
+		var i0 := ceili((float(ring_json.xmin) - wxmin) / cell - 0.001)
+		var i1 := floori((float(ring_json.xmin) + float(ring_json.width) - wxmin) / cell + 0.001)
+		var j0 := ceili((float(ring_json.zmin) - wzmin) / cell - 0.001)
+		var j1 := floori((float(ring_json.zmin) + float(ring_json.depth) - wzmin) / cell + 0.001)
+		var r := Rect2(wxmin + i0 * cell, wzmin + j0 * cell, (i1 - i0) * cell, (j1 - j0) * cell)
+		var uvr := Rect2((r.position.x - float(ring_json.xmin)) / float(ring_json.width), (r.position.y - float(ring_json.zmin)) / float(ring_json.depth),
+			r.size.x / float(ring_json.width), r.size.y / float(ring_json.depth))
+		add_child(_grid_mesh("周辺地形", r.position.x, r.position.y, r.size.x, r.size.y, i1 - i0, j1 - j0, photo_mat.call("terrain_ring.jpg"), wide_hole, false, Rect2(), 3.0, uvr))
+		wide_hole = r
+	# 8 km 四方（詳細域・周辺はくり抜く）
+	add_child(_grid_mesh("広域地形", wxmin, wzmin, wsize, wsize, wseg, wseg, photo_mat.call("terrain_wide.jpg"), wide_hole))
 	# 遠景（300 km 四方、8 km 四方はくり抜く）
 	if far_n > 0:
 		var step := 3 if quality == 0 else (2 if quality == 1 else 1)   # 画質「高」以上は約 390 m 間隔（筑波山などの形がなめらかに）
@@ -336,7 +354,7 @@ func _setup_kanto_material(m: ShaderMaterial) -> void:
 
 
 # 格子状のメッシュ。hole の中に収まる三角形は作らない。far=true なら遠景（8 km 四方の縁を少し下げて重なりを隠す）
-func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, mat: Material, hole: Rect2, far := false, lower_rect := Rect2(), lower := 3.0) -> MeshInstance3D:
+func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: float, nx: int, nz: int, mat: Material, hole: Rect2, far := false, lower_rect := Rect2(), lower := 3.0, uv_rect := Rect2(0, 0, 1, 1)) -> MeshInstance3D:
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var normals := PackedVector3Array()
@@ -356,7 +374,7 @@ func _grid_mesh(name_: String, xmin: float, zmin: float, width: float, depth: fl
 				h -= lower
 			hgrid[j * n + i] = h
 			verts[j * n + i] = Vector3(x, h, z)
-			uvs[j * n + i] = Vector2(float(i) / nx, float(j) / nz)
+			uvs[j * n + i] = uv_rect.position + uv_rect.size * Vector2(float(i) / nx, float(j) / nz)
 	var dx := width / nx
 	var dz := depth / nz
 	for j in nz + 1:

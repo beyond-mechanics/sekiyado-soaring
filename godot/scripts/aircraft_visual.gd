@@ -107,7 +107,7 @@ func apply(s: FlightModel.State, dt: float) -> void:
 	for r in rudders:
 		var t: Transform3D = _rest[r]
 		r.transform = Transform3D(t.basis * Basis(Vector3.UP, -s.rudder * 0.45), t.origin)
-	_brake_k += ((1.0 if s.brake > 0.0 else 0.0) - _brake_k) * minf(1.0, dt * 3.0)
+	_brake_k += (s.brake - _brake_k) * minf(1.0, dt * 3.0)   # 開き具合に合わせて板がせり出す
 	for b in brakes:
 		var t: Transform3D = _rest[b]
 		b.position = t.origin + t.basis.y * _brake_k * 0.11
