@@ -1,5 +1,5 @@
-# 関東の高い建物・駅舎の形と高さを OpenStreetMap（Overpass API）から取得して godot/data/kanto/skyline.bin を作り、そのブランチにコミットします。
-# クラウドの作業環境からは Overpass に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
+# 関東の高い建物・駅舎の形と高さを OpenStreetMap（Geofabrik の関東の抽出）から取り出して godot/data/kanto/skyline.bin を作り、そのブランチにコミットします。
+# クラウドの作業環境からは Geofabrik に届かないため、ここで取得します。Actions タブから手動で実行するか、スクリプトを変えて push したときに動きます。
 name: Fetch city skyline
 on:
   workflow_dispatch:
@@ -20,7 +20,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python godot/tools/fetch_skyline.py
+      - run: pip install osmium && sudo apt-get install -y -q osmium-tool
+      - name: Download Kanto extract (Geofabrik)
+        run: |
+          curl -fsSL --retry 5 -o /tmp/kanto.osm.pbf https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf
+          ls -la /tmp/kanto.osm.pbf
+          osmium tags-filter /tmp/kanto.osm.pbf a/building a/man_made=tower -o /tmp/bld.osm.pbf --overwrite
+          ls -la /tmp/bld.osm.pbf
+      - run: python godot/tools/fetch_skyline.py --pbf /tmp/bld.osm.pbf
       - name: Commit godot/data/kanto/skyline
         run: |
           git config user.name "github-actions[bot]"

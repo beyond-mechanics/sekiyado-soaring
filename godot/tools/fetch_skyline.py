@@ -6,7 +6,9 @@ godot/data/kanto/skyline.bin にまとめる（city_skyline.gd が読む）。
 - 都心・大宮・横浜などの「中心部」：高さ 12 m 以上か 4 階以上の建物まで
 - 地理院のベクトルタイル（gsi_buildings.gd）には高さが無いので、同じ場所の建物はこちらの高さで描く
 
-クラウドの作業環境からは Overpass に届かないので GitHub Actions（fetch-skyline.yml）で動かす。
+入力は Geofabrik の関東の抽出（kanto-latest.osm.pbf）を osmium tags-filter で建物と塔だけにしたもの（--pbf）。
+Overpass API の正規表現の問い合わせは遅く、関東全体では時間切れになったので使わない。
+クラウドの作業環境からは Geofabrik に届かないので GitHub Actions（fetch-skyline.yml）で動かす（pip install osmium）。
 出典：© OpenStreetMap contributors（ODbL 1.0）。godot/licenses/DATA_NOTICES.md 参照。
 
 skyline.bin の形式（リトルエンディアン）：
@@ -20,15 +22,12 @@ import os
 import struct
 import sys
 import time
-import urllib.parse
-import urllib.request
 
 LAT0, LON0 = 36.01565, 139.81657
 M_LAT = 110574.0
 M_LON = 111320.0 * math.cos(math.radians(LAT0))
 X0, X1, Z0, Z1 = -128000.0, 96000.0, -128000.0, 128000.0
 OUT = os.path.join(os.path.dirname(__file__), "..", "data", "kanto")
-ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
 
 # 中心部（南, 西, 北, 東）：ここは低めの建物まで取る
 CORE = [
@@ -42,39 +41,52 @@ CORE = [
     ("つくば", 36.06, 140.09, 36.10, 140.13),
     ("立川・八王子", 35.64, 139.30, 35.72, 139.42),
 ]
-H25 = r"^(2[5-9]|[3-9][0-9]|[1-9][0-9][0-9])([.,][0-9]+)? ?m?$"
-L8 = r"^([89]|[1-9][0-9])$"
-H12 = r"^(1[2-9]|[2-9][0-9]|[1-9][0-9][0-9])([.,][0-9]+)? ?m?$"
-L4 = r"^([4-9]|[1-9][0-9])$"
 
 
-def query(bbox, core):
-    s, w, n, e = bbox
-    b = f"({s},{w},{n},{e})"
-    h, lv = (H12, L4) if core else (H25, L8)
-    q = f"""[out:json][timeout:300];
-(
- way["building"]["height"~"{h}"]{b};
- way["building"]["building:levels"~"{lv}"]{b};
- relation["building"]["height"~"{h}"]{b};
- relation["building"]["building:levels"~"{lv}"]{b};
- way["building"="train_station"]{b};
- way["man_made"="tower"]["height"]{b};
-);
-out tags geom;"""
-    data = urllib.parse.urlencode({"data": q}).encode()
-    last = None
-    for attempt in range(6):
-        url = ENDPOINTS[attempt % len(ENDPOINTS)]
-        try:
-            req = urllib.request.Request(url, data=data, headers={"User-Agent": "sekiyado-soaring-skyline/1.0"})
-            with urllib.request.urlopen(req, timeout=400) as r:
-                return json.loads(r.read())["elements"]
-        except Exception as ex:  # 混雑（429・504）は待って別の窓口へ
-            last = ex
-            print("  retry", attempt, url, ex, flush=True)
-            time.sleep(20 + 30 * attempt)
-    raise RuntimeError(f"Overpass failed: {last}")
+def in_core(lat, lon):
+    return any(s <= lat <= n and w <= lon <= e for _, s, w, n, e in CORE)
+
+
+def read_pbf(path):
+    """建物（閉じた道・マルチポリゴン）と塔の外周を [(tags, [[(lat, lon), …], …])] で返す"""
+    import osmium
+
+    out = []
+
+    class H(osmium.SimpleHandler):
+        def area(self, a):
+            t = a.tags
+            bld = t.get("building")
+            tower = t.get("man_made") == "tower"
+            if not bld and not tower:
+                return
+            h = num(t.get("height"))
+            lv = num(t.get("building:levels"))
+            if bld == "train_station" or t.get("railway") == "station":
+                pass
+            elif tower and not bld:
+                if h is None or h < 40:
+                    return
+            elif h is None and lv is None:
+                return
+            elif (h or 0) < 12 and (lv or 0) < 4:
+                return
+            rings = []
+            try:
+                for outer in a.outer_rings():
+                    rings.append([(n.lat, n.lon) for n in outer])
+            except Exception:
+                return
+            if not rings:
+                return
+            la, lo = rings[0][0]
+            core = in_core(la, lo)
+            if bld != "train_station" and not (tower and not bld) and not core and (h or 0) < 25 and (lv or 0) < 8:
+                return
+            out.append(({k: t.get(k) for k in ("building", "height", "building:levels", "man_made", "railway") if t.get(k)}, rings))
+
+    H().apply_file(path, locations=True, idx="flex_mem")
+    return out
 
 
 def num(v):
@@ -89,34 +101,6 @@ def num(v):
 
 def to_local(lat, lon):
     return ((lon - LON0) * M_LON, -(lat - LAT0) * M_LAT)
-
-
-def join_rings(segs):
-    """relation の outer の道をつないで閉じた輪にする"""
-    rings = []
-    segs = [list(s) for s in segs if len(s) >= 2]
-    while segs:
-        cur = segs.pop(0)
-        changed = True
-        while cur[0] != cur[-1] and changed:
-            changed = False
-            for i, s in enumerate(segs):
-                if s[0] == cur[-1]:
-                    cur += s[1:]
-                elif s[-1] == cur[-1]:
-                    cur += s[::-1][1:]
-                elif s[-1] == cur[0]:
-                    cur = s[:-1] + cur
-                elif s[0] == cur[0]:
-                    cur = s[::-1][:-1] + cur
-                else:
-                    continue
-                segs.pop(i)
-                changed = True
-                break
-        if cur[0] == cur[-1] and len(cur) >= 4:
-            rings.append(cur)
-    return rings
 
 
 def simplify(pts, tol=0.6):
@@ -143,41 +127,13 @@ def area(p):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=float, default=0.25, help="問い合わせの区画 [度]")
-    ap.add_argument("--only-core", action="store_true")
+    ap.add_argument("--pbf", required=True, help="osmium tags-filter で絞った関東の .osm.pbf")
     args = ap.parse_args()
-    lat_s, lat_n = LAT0 - Z1 / M_LAT, LAT0 - Z0 / M_LAT
-    lon_w, lon_e = LON0 + X0 / M_LON, LON0 + X1 / M_LON
-    boxes = []
-    if not args.only_core:
-        lat = lat_s
-        while lat < lat_n:
-            lon = lon_w
-            while lon < lon_e:
-                boxes.append(((round(lat, 4), round(lon, 4), round(min(lat + args.step, lat_n), 4), round(min(lon + args.step, lon_e), 4)), False, "関東"))
-                lon += args.step
-            lat += args.step
-    for name, s, w, n, e in CORE:
-        boxes.append(((s, w, n, e), True, name))
-    feats = {}
-    for i, (bb, core, name) in enumerate(boxes):
-        els = query(bb, core)
-        print(f"[{i + 1}/{len(boxes)}] {name} {bb} → {len(els)}", flush=True)
-        for el in els:
-            key = (el["type"], el["id"])
-            if key not in feats:
-                feats[key] = el
-        time.sleep(2)
+    feats = read_pbf(args.pbf)
+    print("candidates", len(feats), flush=True)
     out = []
     kinds = [0, 0, 0]
-    for (typ, _id), el in feats.items():
-        t = el.get("tags", {})
-        if typ == "way":
-            g = el.get("geometry") or []
-            rings = [[(p["lat"], p["lon"]) for p in g]] if len(g) >= 4 and g[0] == g[-1] else []
-        else:
-            segs = [[(p["lat"], p["lon"]) for p in m.get("geometry") or []] for m in el.get("members", []) if m.get("role") == "outer" and m.get("type") == "way"]
-            rings = join_rings(segs)
+    for t, rings in feats:
         h = num(t.get("height"))
         lv = num(t.get("building:levels"))
         kind = 2 if t.get("man_made") == "tower" and not t.get("building") else (1 if t.get("building") == "train_station" or t.get("railway") == "station" else 0)
@@ -219,7 +175,7 @@ def main():
         "over_100m": sum(1 for x in hs if x >= 100), "max_height": hs[-1] if hs else 0,
         "core": [c[0] for c in CORE],
         "fetched": time.strftime("%Y-%m-%d"),
-        "source": "© OpenStreetMap contributors (ODbL 1.0) — Overpass API で取得し加工",
+        "source": "© OpenStreetMap contributors (ODbL 1.0) — Geofabrik の関東の抽出を加工",
     }
     with open(os.path.join(OUT, "skyline.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1)
