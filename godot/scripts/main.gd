@@ -384,6 +384,15 @@ func _build_props() -> void:
 		socks.append({"pivot": pv, "segs": segs})
 	place.call("pist_tent", 560.0, 62.0, PI / 2)
 	place.call("glider_trailer", 520.0, 75.0, PI / 2)
+	# 発航点の横で順番を待つグライダー 2 機（片翼を地面に着けて）と、ピストの脇に止めたモーターグライダー。
+	# 飛行日の滑空場らしさのための飾り（当たり判定なし、滑走路の幅 90 m の外）
+	var gh: float = FlightModel.aircraft("glider").gearH
+	for q in [[652.0, 52.0, 0.085], [676.0, 55.0, -0.085]]:
+		var g: Node3D = place.call("duo_discus_t_lod1", q[0], q[1], PI)
+		g.position.y += gh - 0.25
+		g.basis = Basis.from_euler(Vector3(0.0, g.rotation.y, float(q[2])), EULER_ORDER_YXZ)
+	var dm: Node3D = place.call("super_dimona_lod1", 598.0, 84.0, -PI / 2)
+	dm.position.y += float(FlightModel.aircraft("dimona").gearH)
 	# 索・曳航索を描く線
 	line_mesh = ImmediateMesh.new()
 	var lm := MeshInstance3D.new()
@@ -965,7 +974,7 @@ func _update_hud() -> void:
 			"上昇気流を探そう" if not inside else \
 			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
-		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "■".repeat(nbar) + "□".repeat(12 - nbar)]
+		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "●".repeat(nbar) + "・".repeat(12 - nbar)]
 		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
 	_update_pattern(agl, hooked)
 	mini_map.show_thermals = settings.guide
