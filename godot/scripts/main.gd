@@ -678,6 +678,11 @@ func _evaluate() -> void:
 	var where := "滑走路内（中心線から %d m、北端から %d m）" % [roundi(absf(td.cross)), roundi(750.0 - td.along)] if td.on_runway else "滑走路の外（場外着陸）"
 	var grade := "場外着陸" if not td.on_runway else ("ナイスランディング" if vs < 1.0 else ("着陸成功" if vs < 2.0 else "ハードランディング"))
 	var pat := pattern_guide.summary()
+	if td.on_runway and str(settings.pattern) != "off":
+		# 接地目標（北端から 150 m）との差。RWY 18 は南向きなので along が大きいほど手前
+		var aim: float = PatternGuide.POINTS[4].along
+		var dd: float = td.along - aim
+		pat += ("\n" if pat != "" else "") + ("接地目標どおり" if absf(dd) < 15.0 else "接地目標の %d m %s" % [roundi(absf(dd)), "手前" if dd > 0.0 else "先"])
 	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s%s" % [where, roundi(td.speed * 3.6), vs, t, ("\n" + pat) if pat != "" else ""])
 
 
@@ -1157,6 +1162,8 @@ func _screenshot_tick(dt: float) -> void:
 		look = Vector3(lv[0], lv[1], lv[2] if lv.size() > 2 else 1.0)
 	if shot_args.has("pitch") and active:
 		ctl.pitch = float(shot_args.pitch)
+	if shot_args.has("brake") and active:   # 画面確認用：エアブレーキ（0〜1）
+		s.brake = float(shot_args.brake)
 	if shot_args.has("roll") and active:   # 画面確認用：補助翼を当て続ける（−1〜1、正で右）
 		ctl.roll = float(shot_args.roll)
 	var after := float(shot_args.get("after", "3"))
