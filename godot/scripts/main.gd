@@ -6,12 +6,12 @@ const APP_VERSION := "6.0.0-alpha.1"
 const CAM_NAMES := ["追尾", "コックピット", "外部", "地上"]
 const MODES := {
 	"winch": "ウインチ曳航", "tow": "航空機曳航", "air": "空中スタート（上空 600 m）", "approach": "着陸進入（RWY 18）",
-	"powered": "自力離陸（エンジン）",
+	"pattern": "場周経路（ダウンウインドから）", "powered": "自力離陸（エンジン）",
 }
 
 var settings := {
 	"aircraft": "glider", "mode": "winch", "wind_dir": 0.0, "wind_speed": 3.0, "thermals": 1.0, "thermal_mode": "natural",
-	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true,
+	"turbulence": 0.5, "hour": 12.0, "assist": true, "guide": true, "quality": 1, "stream": true, "pattern": "east",
 }
 const SETTINGS_FILE := "user://settings.json"
 
@@ -48,6 +48,9 @@ var _cloud_light := Vector3.ONE
 var thermal_guide: ThermalGuide
 var mini_map: MiniMap
 var thermal_panel: Label
+var pattern_guide: PatternGuide
+var pattern_panel: Label
+var pattern_on := true   # L キーで切り替え
 
 var active := false
 var paused := false
@@ -375,6 +378,9 @@ func _build_props() -> void:
 	thermal_guide = ThermalGuide.new()
 	thermal_guide.name = "ThermalGuide"
 	add_child(thermal_guide)
+	pattern_guide = PatternGuide.new()
+	pattern_guide.name = "PatternGuide"
+	add_child(pattern_guide)
 
 
 func _apply_weather() -> void:
@@ -441,6 +447,12 @@ func reset_flight(fly: bool) -> void:
 		x = -hs * 1900.0
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
+	pattern_guide.build(height, str(settings.pattern))
+	if mode == "pattern":   # ダウンウインドの手前から、北向き（RWY 36 の向き）に
+		var sp := pattern_guide.start_point()
+		x = sp.x
+		z = sp.z
+		heading = FlightModel.RUNWAY_HEADING
 	if shot_args.has("pos"):
 		var pv: PackedFloat64Array = str(shot_args.pos).split_floats(",")   # 画面確認用：位置 x（東）, z（南）[m]
 		x = pv[0]
@@ -448,7 +460,7 @@ func reset_flight(fly: bool) -> void:
 	if shot_args.has("hdg"):
 		heading = deg_to_rad(float(shot_args.hdg))   # 画面確認用：機首方位 [度]
 	var a := FlightModel.aircraft(type)
-	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else float(shot_args.get("alt", "600"))))
+	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 220.0 if mode == "pattern" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
@@ -613,6 +625,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				_flash("フライト録画を開始しました（V で停止・保存）")
 			else:
 				_stop_rec("")
+		KEY_L:
+			pattern_on = not pattern_on
+			_flash("場周ガイド " + ("ON" if pattern_on else "OFF"))
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
@@ -651,7 +666,8 @@ func _evaluate() -> void:
 		return
 	var where := "滑走路内（中心線から %d m、北端から %d m）" % [roundi(absf(td.cross)), roundi(750.0 - td.along)] if td.on_runway else "滑走路の外（場外着陸）"
 	var grade := "場外着陸" if not td.on_runway else ("ナイスランディング" if vs < 1.0 else ("着陸成功" if vs < 2.0 else "ハードランディング"))
-	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s" % [where, roundi(td.speed * 3.6), vs, t])
+	var pat := pattern_guide.summary()
+	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s%s" % [where, roundi(td.speed * 3.6), vs, t, ("\n" + pat) if pat != "" else ""])
 
 
 func _finish(title: String, text: String) -> void:
@@ -819,12 +835,25 @@ func _update_hud() -> void:
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
 		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "■".repeat(nbar) + "□".repeat(12 - nbar)]
 		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
+	_update_pattern(agl, hooked)
 	mini_map.show_thermals = settings.guide
 	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
 	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
 	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
+
+
+# 場周ガイド：曳航中は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
+func _update_pattern(agl: float, hooked: bool) -> void:
+	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
+		and (agl < 450.0 or settings.mode in ["pattern", "approach"])
+	pattern_guide.visible = show
+	pattern_panel.visible = show and hud.visible
+	if show:
+		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
+		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
+		pattern_panel.text = pattern_guide.update(Vector3(s.x, s.y, s.z), agl, s.ias * 3.6, vt)
 
 
 # ---------------- メニュー ----------------
@@ -857,6 +886,13 @@ func _build_ui() -> void:
 	thermal_panel.add_theme_font_size_override("font_size", 16)
 	thermal_panel.position = Vector2(24, 250)
 	root.add_child(thermal_panel)
+	pattern_panel = thermal_panel.duplicate()
+	pattern_panel.position = Vector2(24, 370)
+	pattern_panel.add_theme_color_override("font_color", Color("#ffe9a0"))
+	pattern_panel.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	pattern_panel.add_theme_constant_override("outline_size", 5)
+	pattern_panel.visible = false
+	root.add_child(pattern_panel)
 	mini_map = MiniMap.new()
 	mini_map.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mini_map.position = Vector2(-304, 140)
@@ -909,6 +945,7 @@ func _build_ui() -> void:
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})
 	_option(grid, "wind_speed", "風速", {0.0: "無風", 3.0: "3 m/s", 5.0: "5 m/s", 8.0: "8 m/s"})
 	_option(grid, "thermal_mode", "上昇気流", {"natural": "地形から自然に（毎回変わる）", "fixed": "練習用（固定 6 か所）"})
+	_option(grid, "pattern", "場周ガイド（RWY 18）", {"east": "東側の経路（左回り）", "west": "西側の経路（右回り）", "off": "表示しない"})
 	_option(grid, "assist", "操縦アシスト", {true: "あり（初心者向け）", false: "なし"})
 	_option(grid, "stream", "8 km より外の写真・建物", {true: "飛びながらネットから取得（写真 約 2〜4 m/画素・建物の形）", false: "同梱のみ（写真 約 31 m/画素、建物は自動配置、通信なし）"})
 	_option(grid, "quality", "画質", {0: "軽量（ノート PC）", 1: "標準", 2: "高", 3: "最高（強い GPU、Vulkan）"})
@@ -945,7 +982,7 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
@@ -979,7 +1016,7 @@ func _option(grid: GridContainer, key: String, label: String, items: Dictionary)
 			ob.select(i)
 	ob.item_selected.connect(func(i: int) -> void:
 		settings[key] = keys[i]
-		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode"]:
+		if key in ["aircraft", "mode", "hour", "wind_dir", "wind_speed", "thermal_mode", "pattern"]:
 			reset_flight(false))
 	grid.add_child(ob)
 	menu_controls[key] = ob
