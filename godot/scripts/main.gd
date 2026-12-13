@@ -22,6 +22,7 @@ var photo_stream: PhotoStream = null
 var photo_stream2: PhotoStream = null   # 機体のすぐ周りの約 2 m/画素（画質「標準」以上）
 var auto_scenery: AutoScenery = null
 var gsi_buildings: GsiBuildings = null
+var city_skyline: CitySkyline = null
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -143,6 +144,13 @@ func _ready() -> void:
 			sm.roughness = 0.85
 			bmat = sm
 		gsi_buildings.setup(terrain, photo_stream, bmat, int(settings.quality))
+		# 都心・大宮などの街並みと関東の高い建物（OSM の実際の高さ）、スカイツリー・東京タワー
+		city_skyline = CitySkyline.new()
+		city_skyline.name = "CitySkyline"
+		city_skyline.setup(terrain, bmat, int(settings.quality))
+		add_child(city_skyline)
+		city_skyline.hide_baked(scenery)
+		gsi_buildings.skyline = city_skyline
 		gsi_buildings.set_enabled(bool(settings.get("stream", true)))
 		add_child(gsi_buildings)
 	if terrain.kanto and not shot_args.has("noauto"):
@@ -1327,6 +1335,8 @@ func _screenshot_tick(dt: float) -> void:
 			print("photo stream slots loaded: ", photo_stream.loaded_count, " z16: ", photo_stream2.loaded_count if photo_stream2 else -1)
 		if gsi_buildings:
 			print("gsi buildings=", gsi_buildings.total)
+		if city_skyline:
+			print("city skyline=", city_skyline.count, " meshes=", city_skyline.get_child_count())
 		if auto_scenery:
 			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
 		if shot_args.has("dbgtraffic"):

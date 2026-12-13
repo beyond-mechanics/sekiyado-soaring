@@ -16,6 +16,7 @@ const CACHE := PhotoStream.CACHE
 var base_url := PhotoStream.BASE
 var terrain: Terrain = null
 var stream: PhotoStream = null
+var skyline: CitySkyline = null   # 高さの分かっている建物（OSM）。同じ建物はそちらで描く
 var material: Material = null
 var radius := 2400.0
 var exclude := Rect2()
@@ -464,6 +465,8 @@ func _one(loc: PackedVector2Array, code: int, center: Vector3, imgs: Dictionary,
 	cx /= loc.size()
 	cz /= loc.size()
 	if exclude.has_point(Vector2(cx + center.x, cz + center.z)):
+		return false
+	if skyline and skyline.covers(cx + center.x, cz + center.z):
 		return false
 	var h := _hash(int(cx * 7.0 + center.x) * 73856093 ^ int(cz * 7.0 + center.z) * 19349663)
 	var work := area > 600.0 or code == 3111 or code == 3112
