@@ -34,6 +34,7 @@ var break_note_until := -1.0
 var smoke: SmokeTrail                  # 曲技機のスモーク（K キー）
 var smoke_on := false
 var judge := FigureJudge.new()         # 曲技（横転・宙返り）の判定
+var g_vignette: GVignette              # 大きな荷重で視界が狭くなる（室内ビューだけ）
 var height: Callable
 
 var models := {}
@@ -835,6 +836,10 @@ func _process(dt: float) -> void:
 			add_child(smoke)
 		smoke.follow(plane.to_global(Vector3(0, 0.15, 3.75)), smoke_on and s.a.aerobatic and not s.on_ground and active)
 		smoke.speed_scale = 0.0 if paused else 1.0
+		if g_vignette == null:
+			g_vignette = GVignette.new()
+			add_child(g_vignette)
+		g_vignette.update(s.g, 0.0 if paused else dt, cam_mode == 1 and active and not s.on_ground)
 		for k in cockpits:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
 			models[k].set_cockpit_view(cam_mode == 1)

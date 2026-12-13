@@ -28,6 +28,7 @@
 | `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす。機体は Duo Discus T・Super Dimona・Extra 330LX（曲技機、尾輪式なので地上では尾を下げて見せ、前席は空席。横転・宙返りができ、追尾カメラは飛行方向の後ろから追う） |
 | `scripts/smoke_trail.gd` | 曲技機のスモーク（CPUParticles3D、煙の粒は丸くぼかした板。濃さは color_ramp の不透明度、色はシェーダーで白に固定） |
 | `scripts/figure_judge.gd` | 曲技の判定（横転・宙返り）。終わったときに出来ばえ（高度・方位のずれ・最大荷重）を画面中央に出す。試験は `tests/figure_judge_test.gd`（`tests/run.sh` から） |
+| `scripts/g_vignette.gd` | 室内ビューで大きな荷重が続くと視界が狭く暗くなる（+5 G から）、マイナス荷重で赤くかすむ（−2.5 G から） |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |
 | `shaders/` | 地面（航空写真）と遠景（土地被覆の色分け） |
 | `data/` | `assets/data` から写した地図と機体（`node godot/tools/sync_data.mjs` で更新） |
