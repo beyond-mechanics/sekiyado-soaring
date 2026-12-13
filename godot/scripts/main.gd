@@ -33,6 +33,7 @@ var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切�
 var break_note_until := -1.0
 var smoke: SmokeTrail                  # 曲技機のスモーク（K キー）
 var smoke_on := false
+var judge := FigureJudge.new()         # 曲技（横転・宙返り）の判定
 var height: Callable
 
 var models := {}
@@ -455,6 +456,7 @@ func _update_guide(dt: float) -> void:
 func reset_flight(fly: bool) -> void:
 	if recorder.recording:
 		_stop_rec("")
+	judge.reset()
 	for k in models:
 		models[k]._flex_started = false   # 主翼のしなりを新しい状態からやり直す
 	_apply_weather()
@@ -579,6 +581,9 @@ func _physics_process(dt: float) -> void:
 		FlightModel.step(s, ctl, dt, atmo, height, settings.assist)
 		if tow != null:
 			Tow.step_departure(tow, dt)
+	var fig := judge.step(s, dt)
+	if fig != "":
+		_flash(fig, 5.0)
 	# 航跡（0.5 秒ごと）と接地点
 	_track_t += dt
 	if _track_t >= 0.5 and not s.on_ground:
@@ -804,9 +809,9 @@ func _finish(title: String, text: String) -> void:
 	result_panel.visible = true
 
 
-func _flash(t: String) -> void:
+func _flash(t: String, sec := 1.8) -> void:
 	flash_text = t
-	flash_until = Time.get_ticks_msec() / 1000.0 + 1.8
+	flash_until = Time.get_ticks_msec() / 1000.0 + sec
 
 
 # ---------------- 描画 ----------------
@@ -836,8 +841,9 @@ func _process(dt: float) -> void:
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
+		# 音の回転数：Extra は 6 気筒（点火周波数 = rpm/20）で実回転は表示の 2700/5500 倍。Rotax（rpm/30）の式に合わせて 0.736 倍
 		var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
-		sound.update(dt, active and not paused, s.ias, s.rpm, s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
+		sound.update(dt, active and not paused, s.ias, s.rpm * (0.736 if s.type == "extra" else 1.0), s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
 			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
 		if active and not paused:
