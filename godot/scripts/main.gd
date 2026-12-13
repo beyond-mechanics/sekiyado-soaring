@@ -793,7 +793,7 @@ func _finish(title: String, text: String) -> void:
 	track_view.visible = track.size() >= 2
 	if track_view.visible:
 		var pts := pattern_guide.pts if str(settings.pattern) != "off" else PackedVector3Array()
-		track_view.setup(mini_map.photo, mini_map.meta, track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
+		track_view.setup(mini_map.layers(), track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
 	result_panel.visible = true
 
 
@@ -1004,7 +1004,8 @@ func _alt(h: float, w := 0) -> String:
 # 場周ガイド：曳航中と索切れ直後（10 秒）は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
 func _update_pattern(agl: float, hooked: bool) -> void:
 	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
-		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until   # 索切れ直後は判断の邪魔をしない
+		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until \
+		and Vector2(s.x, s.z).length() < 4500.0   # 滑走路から遠い（場外・帰る途中）ときと索切れ直後は出さない
 	pattern_guide.visible = show
 	mini_map.zoom_in = show
 	mini_map.pattern_pts = pattern_guide.pts
