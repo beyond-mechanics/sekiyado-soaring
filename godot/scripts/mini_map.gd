@@ -14,6 +14,12 @@ var path := PackedVector2Array()
 var _path_t := 0.0
 var _ph := Atmo.Phase.new()
 var _font: Font = ThemeDB.fallback_font
+# 場周の練習中（main.gd が場周ガイドを出しているとき）は滑走路のまわり約 4.5 km 四方に寄せ、場周経路を点線で重ねる
+var zoom_in := false
+var pattern_pts := PackedVector3Array()
+var _vsize := 0.0            # いま地図に映している範囲の 1 辺 [m]
+var _vc := Vector2.ZERO      # その中心（x, z）
+const ZOOM_SIZE := 4500.0
 
 
 func setup(p_photo: Texture2D, p_meta: Dictionary) -> void:
@@ -32,6 +38,15 @@ func reset_path() -> void:
 func tick(dt: float) -> void:
 	if s == null:
 		return
+	if _vsize <= 0.0 and not meta.is_empty():
+		_vsize = float(meta.size)
+		_vc = Vector2(float(meta.xmin), float(meta.zmin)) + Vector2.ONE * float(meta.size) * 0.5
+	if not meta.is_empty():
+		var full := float(meta.size)
+		var fc := Vector2(float(meta.xmin), float(meta.zmin)) + Vector2.ONE * full * 0.5
+		var k := 1.0 - exp(-maxf(dt, 0.0) * 3.0)
+		_vsize = lerpf(_vsize, ZOOM_SIZE if zoom_in else full, k)
+		_vc = _vc.lerp(Vector2(0, -300) if zoom_in else fc, k)
 	_path_t -= dt
 	if _path_t <= 0.0 and not s.on_ground:
 		_path_t = 1.0
@@ -42,20 +57,24 @@ func tick(dt: float) -> void:
 
 
 func _mp(x: float, z: float) -> Vector2:
-	return Vector2(10, 22) + Vector2((x - float(meta.xmin)) / float(meta.size) * S, (z - float(meta.zmin)) / float(meta.size) * S)
+	var vs := _vsize if _vsize > 0.0 else float(meta.size)
+	return Vector2(10, 22) + (Vector2(x, z) - (_vc - Vector2.ONE * vs * 0.5)) / vs * S
 
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.08, 0.16, 0.18, 0.88))
-	draw_string(_font, Vector2(10, 16), "LOCAL MAP", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#b8c8c4"))
+	draw_string(_font, Vector2(10, 16), "LOCAL MAP" + ("  場周 %.1f km" % (_vsize / 1000.0) if zoom_in else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#b8c8c4"))
 	draw_string(_font, Vector2(S - 20, 16), "N ↑", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#b8c8c4"))
 	if s == null or meta.is_empty():
 		return
 	var o := Vector2(10, 22)
+	var vs := _vsize if _vsize > 0.0 else float(meta.size)
 	if photo:
-		draw_texture_rect(photo, Rect2(o, Vector2(S, S)), false)
+		var tw := float(photo.get_width()) / float(meta.size)
+		var src := Rect2((_vc.x - vs * 0.5 - float(meta.xmin)) * tw, (_vc.y - vs * 0.5 - float(meta.zmin)) * tw, vs * tw, vs * tw)
+		draw_texture_rect_region(photo, Rect2(o, Vector2(S, S)), src)
 	draw_rect(Rect2(o, Vector2(S, S)), Color("#102a3040"))
-	var k := S / float(meta.size)
+	var k := S / vs
 	# 上昇気流（いま止まっているものは出さない）
 	if show_thermals and atmo:
 		for t in atmo.thermals:
@@ -69,6 +88,12 @@ func _draw() -> void:
 				continue
 			draw_circle(c, r, Color(0.953, 0.875, 0.435, 0.2 * a))
 			draw_arc(c, r, 0.0, TAU, 24, Color(0.902, 0.847, 0.549, a), 1.0, true)
+	# 場周経路（点線）
+	if zoom_in and pattern_pts.size() >= 2:
+		for i in pattern_pts.size() - 1:
+			var a := _mp(pattern_pts[i].x, pattern_pts[i].z)
+			var b := _mp(pattern_pts[i + 1].x, pattern_pts[i + 1].z)
+			draw_dashed_line(a, b, Color(1.0, 0.86, 0.35, 0.95), 1.5, 5.0)
 	# 飛んだ跡
 	if path.size() >= 2:
 		var pts := PackedVector2Array()

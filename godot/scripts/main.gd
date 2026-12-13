@@ -849,6 +849,8 @@ func _update_pattern(agl: float, hooked: bool) -> void:
 	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
 		and (agl < 450.0 or settings.mode in ["pattern", "approach"])
 	pattern_guide.visible = show
+	mini_map.zoom_in = show
+	mini_map.pattern_pts = pattern_guide.pts
 	pattern_panel.visible = show and hud.visible
 	if show:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
