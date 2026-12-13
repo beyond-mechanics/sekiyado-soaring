@@ -198,7 +198,7 @@ func update(p: Vector3, agl: float, airspeed_kmh: float, target_kmh: float) -> S
 	var sp := "速度よし" if absf(airspeed_kmh - tk) < 8.0 else ("速度が速い" if airspeed_kmh > tk else "速度が遅い・機首を下げる")
 	var tip := ""
 	if best == 3:
-		tip = "エアブレーキで降下角を調整、接地目標に合わせる" if diff > 15.0 else "エアブレーキを戻して滑空を伸ばす" if diff < -15.0 else "接地目標を見たまま、速度を保つ"
+		tip = "エアブレーキを開いて（A）降下角を深く、接地目標に合わせる" if diff > 15.0 else "エアブレーキを戻して（Q）滑空を伸ばす" if diff < -15.0 else "接地目標を見たまま、速度を保つ"
 	elif best == 2:
 		tip = "最終旋回は高度 %d m 以上で、浅めのバンクで" % roundi(POINTS[3].alt)
 	elif best <= 1:

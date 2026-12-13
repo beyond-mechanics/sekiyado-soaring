@@ -65,6 +65,7 @@ var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var _turn_look := 0.0   # 旋回側へ向ける顔の向き [rad]
 var ctl := FlightModel.Input3.new()
+var brake_target := 0.0   # エアブレーキのレバーの目標（B で全開・全閉、A/Q で少しずつ。実機のように途中の開度で降下角を調整）
 var flash_text := ""
 var flash_until := 0.0
 var result_shown := false
@@ -481,6 +482,7 @@ func reset_flight(fly: bool) -> void:
 	var a := FlightModel.aircraft(type)
 	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 220.0 if mode == "pattern" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
+	brake_target = 0.0
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
 	if type == "dimona":
@@ -520,6 +522,7 @@ func _physics_process(dt: float) -> void:
 	_poll_controls(dt)
 	if not active or paused:
 		return
+	_update_airbrake(dt)
 	if s.type == "dimona":
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
 	if tow != null and tow.attached:
@@ -579,6 +582,30 @@ func _poll_controls(dt: float) -> void:
 			ctl.yaw = jy
 
 
+# エアブレーキ：A で開く・Q で閉じる（押している間、約 1.5 秒で全開）。ゲームパッドは右トリガーの引き具合。
+# レバーは急には動かないので、目標の開度へ毎秒 2.5 の速さで近づける。曳航中は開かない
+func _update_airbrake(dt: float) -> void:
+	var towing := (tow != null and tow.attached) or (winch != null and winch.attached)
+	if towing:
+		brake_target = 0.0
+	else:
+		var d := (1.0 if Input.is_physical_key_pressed(KEY_A) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
+		if d != 0.0:
+			brake_target = clampf(brake_target + d * dt * 0.7, 0.0, 1.0)
+		var pads := Input.get_connected_joypads()
+		if not pads.is_empty():
+			var tr := Input.get_joy_axis(pads[0], JOY_AXIS_TRIGGER_RIGHT)
+			if tr > 0.05 or _pad_brake:
+				brake_target = clampf((tr - 0.05) / 0.9, 0.0, 1.0)
+				_pad_brake = tr > 0.05
+	if shot_args.has("brake"):
+		return
+	s.brake = move_toward(s.brake, brake_target, dt * 2.5)
+
+
+var _pad_brake := false
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
@@ -620,8 +647,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			thermal_panel.visible = hud.visible
 		KEY_B:
 			if (tow == null or not tow.attached) and (winch == null or not winch.attached):
-				s.brake = 0.0 if s.brake > 0.0 else 1.0
-				_flash("エアブレーキ " + ("ON" if s.brake > 0.0 else "OFF"))
+				brake_target = 0.0 if brake_target > 0.0 else 1.0
+				_flash("エアブレーキ " + ("全開" if brake_target > 0.0 else "閉"))
 		KEY_R:
 			_detach(false)
 		KEY_E:
@@ -858,8 +885,8 @@ func _update_hud() -> void:
 	])
 	if s.stall > 0.3:
 		lines.append("！ 失速")
-	if s.brake > 0.0:
-		lines.append("エアブレーキ 開")
+	if s.brake > 0.01:
+		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
 	if s.type == "dimona":
 		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
@@ -1056,7 +1083,7 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
