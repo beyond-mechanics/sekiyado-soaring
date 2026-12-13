@@ -459,6 +459,8 @@ func reset_flight(fly: bool) -> void:
 		z = hc * 1900.0
 		heading = FlightModel.TAKEOFF_HEADING
 	pattern_guide.build(height, str(settings.pattern))
+	pattern_guide.visible = false   # 飛行中だけ _update_pattern が出す（メニューの背景に透けないように）
+	pattern_panel.visible = false
 	if mode == "pattern":   # ダウンウインドの手前から、北向き（RWY 36 の向き）に
 		var sp := pattern_guide.start_point()
 		x = sp.x
