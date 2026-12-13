@@ -397,6 +397,7 @@ func _build_yaw_string() -> void:
 	yaw = Node3D.new()
 	yaw.position = YAW_STRING[type]
 	add_child(yaw)
+	yaw.visible = type != "extra"   # 曲技機にはヨーストリングを付けない（滑り計の玉を見る）
 	var red := StandardMaterial3D.new()
 	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	red.albedo_color = Color8(0xd8, 0x34, 0x2a)
