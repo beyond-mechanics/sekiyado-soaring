@@ -38,7 +38,7 @@ export const AIRCRAFT = {
   //   critAlt：過給機の全開高度（ここまでは出力が落ちない）。torqueYaw：離陸滑走で右へ取られる（試験飛行の記録）
   shinden: {
     name: '震電 J7W1（試作戦闘機）', mass: 4928, S: 20.5, span: 11.114, CLa: 4.8, alpha0: -0.02, CLmax: 1.35,
-    CD0: 0.020, k: 0.066, CLhi: 1.0, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.03, flapCL: 0.6, CDgear: 0.012, trim: 85, vne: 200, gearH: 2.15, groundAlpha: 0.03,
+    CD0: 0.020, k: 0.066, CLhi: 1.0, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.03, flapCL: 0.6, CDgear: 0.012, trim: 85, vne: 200, gearH: 2.0, groundAlpha: 0.03,
     mu: 0.04, brakeMu: 0.35, rollRate: 1.4, rollTau: 0.25, power: 1300000, propEff: 0.82, staticThrust: 17000, critAlt: 8400, torqueYaw: 0.05, aerobatic: true
   },
   // HondaJet HA-420（ホンダの小型ビジネスジェット）：全幅 12.12 m、全長 12.99 m、主翼面積 約 17.3 m²（縦横比 8.5）、

@@ -12,6 +12,7 @@ var players := {}
 var cur := {}          # いまの音量（目標へなめらかに近づける）
 var _vario_t := 0.0
 var _lfo := 0.0
+var jet := false       # ジェット機：ピストンの音の代わりにタービンの音（高い唸りと吸気・排気の音）
 
 
 func _ready() -> void:
@@ -34,6 +35,10 @@ func _ready() -> void:
 		cl[i] *= exp(-float(i) / RATE / 0.05) * 2.5
 	_player("clunk", _wav(cl, false))
 	# FLARM の接近警報：2.2 kHz の短い音を 3 回
+	# タービン：ファンの高い唸り（1 kHz 基準）と、排気の太い噪音
+	var whine := _osc(RATE, func(t): return sin(TAU * 1000.0 * t) * 0.6 + sin(TAU * 2310.0 * t) * 0.25)
+	_player("jet_whine", _wav(whine, true))
+	_player("jet_roar", _wav(_filter(_brown(RATE * 2), 0, 900.0, 0.6), true))
 	var fb := _osc(RATE * 6 / 10, func(t): return sin(TAU * 2200.0 * t) * (1.0 if fposmod(t, 0.2) < 0.11 else 0.0))
 	_player("flarm", _wav(fb, false))
 
@@ -172,7 +177,15 @@ func update(dt: float, running: bool, airspeed: float, rpm: float, rolling: bool
 	_drive("cable", m * minf(1.0, winch / 6000.0) * 0.05, (45.0 + winch / 120.0) / 55.0, dt)
 	var on := rpm > 300.0
 	# Rotax 912：点火周波数 = rpm/60*2（100 Hz 基準の波形を速めて鳴らす）
-	_drive("eng", m * ((0.05 + 0.1 * minf(1.0, rpm / 5500.0)) if on else 0.0), maxf(20.0, rpm / 30.0) / 100.0, dt, 0.15)
+	if jet:
+		var n1 := minf(1.0, rpm / 5500.0)
+		_drive("eng", 0.0, 1.0, dt, 0.15)
+		_drive("jet_whine", m * (0.015 + 0.04 * n1 if on else 0.0), 0.25 + 0.9 * n1, dt, 0.3)
+		_drive("jet_roar", m * (0.04 + 0.22 * n1 * n1 if on else 0.0) * (0.55 if cockpit else 1.0), 0.6 + 0.6 * n1, dt, 0.3)
+	else:
+		_drive("jet_whine", 0.0, 1.0, dt, 0.15)
+		_drive("jet_roar", 0.0, 1.0, dt, 0.15)
+		_drive("eng", m * ((0.05 + 0.1 * minf(1.0, rpm / 5500.0)) if on else 0.0), maxf(20.0, rpm / 30.0) / 100.0, dt, 0.15)
 	_drive("roll", m * (minf(0.5, maxf(airspeed, ground_speed) / 20.0) if rolling else 0.0), 1.0, dt, 0.05)
 	# 昇降計：上昇でピッ音（強いほど高く速く）、強い下降で低い連続音
 	var g := 0.0

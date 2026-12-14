@@ -66,7 +66,7 @@ static func aircraft(type: String) -> Aircraft:
 	elif type == "shinden":
 		# 九州飛行機 J7W1 震電（試作局地戦闘機）。src/sim/flight.js の AIRCRAFT.shinden と同じ値（根拠もそちら）
 		v = {"name": "震電 J7W1（試作戦闘機）", "mass": 4928, "S": 20.5, "span": 11.114, "CLa": 4.8, "alpha0": -0.02, "CLmax": 1.35,
-			"CD0": 0.020, "k": 0.066, "CLhi": 1.0, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.03, "flapCL": 0.6, "CDgear": 0.012, "trim": 85, "vne": 200, "gearH": 2.15, "groundAlpha": 0.03,
+			"CD0": 0.020, "k": 0.066, "CLhi": 1.0, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.03, "flapCL": 0.6, "CDgear": 0.012, "trim": 85, "vne": 200, "gearH": 2.0, "groundAlpha": 0.03,
 			"mu": 0.04, "brakeMu": 0.35, "rollRate": 1.4, "rollTau": 0.25, "power": 1300000, "propEff": 0.82, "staticThrust": 17000, "critAlt": 8400, "torqueYaw": 0.05, "aerobatic": true}
 	elif type == "hondajet":
 		# HondaJet HA-420（ビジネスジェット）。src/sim/flight.js の AIRCRAFT.hondajet と同じ値

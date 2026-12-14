@@ -33,15 +33,17 @@ var aircraft := "glider"
 var font: Font = ThemeDB.fallback_font
 
 
-# 曲技機（Extra 330）は速度計とプロペラ回転計の目盛りの範囲が違う
-const SCALES_EXTRA := {
-	"asi": [50.0, 450.0, 20.0, 340.0],
-	"rpm": [0.0, 3500.0, -135.0, 135.0],
+# 速い機体は速度計と回転計の目盛りの範囲が違う（Extra 330・震電・ホンダジェットの予備の速度計）
+const SCALES_BY := {
+	"extra": {"asi": [50.0, 450.0, 20.0, 340.0], "rpm": [0.0, 3500.0, -135.0, 135.0]},
+	"shinden": {"asi": [0.0, 800.0, 20.0, 340.0], "rpm": [0.0, 3500.0, -135.0, 135.0]},
+	"hondajet": {"asi": [0.0, 600.0, 20.0, 340.0]},
 }
 
 
 static func scale_of(ac: String, kind: String) -> Array:
-	return SCALES_EXTRA[kind] if ac == "extra" and SCALES_EXTRA.has(kind) else SCALES[kind]
+	var by: Dictionary = SCALES_BY.get(ac, {})
+	return by[kind] if by.has(kind) else SCALES[kind]
 
 
 static func angle(kind: String, v: float, ac := "") -> float:
@@ -107,6 +109,23 @@ func _draw() -> void:
 
 
 func _face_asi(c: Vector2, r: float) -> void:
+	if aircraft == "shinden":   # 着陸フラップ 160〜、計画最大 750（VNE は推定 720 km/h）
+		_arc(c, r * 0.93, "asi", 160, 280, C_WHITE)
+		_arc(c, r * 0.93, "asi", 200, 600, C_GREEN)
+		_arc(c, r * 0.93, "asi", 600, 720, C_YELLOW)
+		_redline(c, r, "asi", 720)
+		_ticks(c, r, "asi", 20, 100, func(v): return str(int(v)) if int(v) % 100 == 0 else "", 0.66, 38)
+		_text(c + Vector2(0, -r * 0.30), "km/h", 30, C_DIM)
+		_text(c + Vector2(0, r * 0.34), "AIRSPEED", 24, C_DIM)
+		return
+	if aircraft == "hondajet":  # 予備の速度計：運用限界 270 kt ≒ 500 km/h
+		_arc(c, r * 0.93, "asi", 150, 300, C_WHITE)
+		_arc(c, r * 0.93, "asi", 190, 500, C_GREEN)
+		_redline(c, r, "asi", 500)
+		_ticks(c, r, "asi", 20, 100, func(v): return str(int(v)) if int(v) % 100 == 0 else "", 0.66, 38)
+		_text(c + Vector2(0, -r * 0.30), "km/h", 30, C_DIM)
+		_text(c + Vector2(0, r * 0.34), "STBY", 24, C_DIM)
+		return
 	if aircraft == "extra":
 		_arc(c, r * 0.93, "asi", 115, 290, C_GREEN)
 		_arc(c, r * 0.93, "asi", 290, 407, C_YELLOW)
@@ -153,6 +172,14 @@ func _face_vario(c: Vector2, r: float) -> void:
 
 
 func _face_rpm(c: Vector2, r: float) -> void:
+	if aircraft == "shinden":   # ハ43：離昇 2900 rpm
+		_arc(c, r * 0.93, "rpm", 1800, 2800, C_GREEN)
+		_arc(c, r * 0.93, "rpm", 2800, 2900, C_YELLOW)
+		_redline(c, r, "rpm", 2900)
+		_ticks(c, r, "rpm", 100, 500, func(v): return str(int(v / 100)) if int(v) % 500 == 0 else "", 0.66, 40)
+		_text(c + Vector2(0, -r * 0.30), "RPM", 30, C_DIM)
+		_text(c + Vector2(0, r * 0.34), "×100", 26, C_DIM)
+		return
 	if aircraft == "extra":   # プロペラ回転数（定速プロペラ、最大 2700 rpm）
 		_arc(c, r * 0.93, "rpm", 1500, 2700, C_GREEN)
 		_redline(c, r, "rpm", 2700)

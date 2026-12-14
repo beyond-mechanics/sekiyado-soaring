@@ -9,6 +9,13 @@ var wheels: Array[Node3D] = []
 var elevators: Array[Node3D] = []
 var rudders: Array[Node3D] = []
 var props: Array[Node3D] = []
+var flaps: Array[Node3D] = []
+var gears: Array[Node3D] = []
+# 引き込み脚の付け根のノードを引き込むときの回転（ローカル X まわり [rad]）。Blender のスクリプトの gear_node と同じ値
+const GEAR_SWING := {"gear_main_L": 1.55, "gear_main_R": 1.55, "gear_nose": -1.62}
+const GEAR_SWING_BY_MODEL := {"hondajet": {"gear_main_L": 1.50, "gear_main_R": 1.50, "gear_nose": 1.60}}
+var gear_swing := GEAR_SWING
+var _gear_k := 0.0                        # 0＝出ている、1＝引き込んだ
 var eye := Vector3(0, 0.5, -2.55)        # 操縦席の目の位置（機体座標）
 var tow_hook := Vector3(0, -0.36, -3.55)
 var panel := Vector3.ZERO               # 計器盤の位置（glTF に panel があれば）
@@ -44,6 +51,7 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	v._collect(root)
 	v._setup_wing(model)
 	v._setup_prop_discs()
+	v.gear_swing = GEAR_SWING_BY_MODEL.get(model, GEAR_SWING)
 	if model == "extra_330":
 		v.ground_pitch = 0.20
 		v.main_contact = Vector3(0, -1.12, -0.92)
@@ -86,8 +94,12 @@ func _collect(n: Node) -> void:
 			props.append(n3)
 		elif nm == "elevator":
 			elevators.append(n3)
-		elif nm == "rudder":
+		elif nm.begins_with("rudder"):
 			rudders.append(n3)
+		elif nm.begins_with("flap_"):
+			flaps.append(n3)
+		elif nm.begins_with("gear_main_") or nm == "gear_nose":
+			gears.append(n3)
 		elif nm == "eye_front" or nm == "eye_left":
 			eye = n3.position
 		elif nm == "pilot_1":
@@ -130,6 +142,16 @@ func apply(s: FlightModel.State, dt: float) -> void:
 		var t: Transform3D = _rest[r]
 		r.transform = Transform3D(t.basis * Basis(Vector3.UP, -s.rudder * 0.45), t.origin)
 	_brake_k += (s.brake - _brake_k) * minf(1.0, dt * 3.0)   # 開き具合に合わせて板がせり出す
+	for f in flaps:
+		var t: Transform3D = _rest[f]
+		f.transform = Transform3D(t.basis * Basis(Vector3.RIGHT, _brake_k * 0.70), t.origin)
+	# 引き込み脚：約 6 秒で出し入れ（メニューでは今の状態にすぐ合わせる）
+	var gk := 1.0 if s.gear_up else 0.0
+	_gear_k = gk if dt <= 0.0 else move_toward(_gear_k, gk, dt / 6.0)
+	for g in gears:
+		var t: Transform3D = _rest[g]
+		var sw: float = gear_swing.get(String(g.name).trim_suffix("_LOD1"), 0.0)
+		g.transform = Transform3D(t.basis * Basis(Vector3.RIGHT, sw * smoothstep(0.0, 1.0, _gear_k)), t.origin)
 	for b in brakes:
 		var t: Transform3D = _rest[b]
 		b.position = t.origin + t.basis.y * _brake_k * 0.11
