@@ -82,6 +82,13 @@ func _setup_wing(model: String) -> void:
 
 func _collect(n: Node) -> void:
 	var nm := String(n.name).trim_suffix("_LOD1")
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		# 外から黒く見える濃い窓ガラス（ホンダジェット）は表側だけ描く：室内からは素通しで外が見える
+		var mesh := (n as MeshInstance3D).mesh
+		for i in mesh.get_surface_count():
+			var m := mesh.surface_get_material(i) as BaseMaterial3D
+			if m != null and m.resource_name.begins_with("canopy_glass") and m.albedo_color.a > 0.6:
+				m.cull_mode = BaseMaterial3D.CULL_BACK
 	if n is Node3D:
 		var n3 := n as Node3D
 		if nm in ["aileron_L", "aileron_R"]:

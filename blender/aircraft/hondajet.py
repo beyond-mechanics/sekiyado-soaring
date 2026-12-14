@@ -27,12 +27,12 @@ V = Vector
 GEAR_H = 1.25                            # 原点（胴体の中心線）の地面からの高さ。src/sim/flight.js の gearH
 # 胴体：z, 半幅, 上端, 下端（下がり気味に尖った層流の機首、太い客室、上へ跳ね上がる尾部）
 FUSE = [
-    (-5.95, 0.030, -0.100, -0.170),
-    (-5.75, 0.200, 0.040, -0.360),
-    (-5.30, 0.400, 0.200, -0.560),
-    (-4.70, 0.560, 0.370, -0.700),
-    (-4.00, 0.680, 0.560, -0.770),
-    (-3.30, 0.750, 0.730, -0.790),
+    (-5.95, 0.025, -0.150, -0.210),
+    (-5.75, 0.160, -0.010, -0.380),
+    (-5.30, 0.330, 0.150, -0.570),
+    (-4.70, 0.480, 0.330, -0.700),
+    (-4.00, 0.620, 0.530, -0.770),
+    (-3.30, 0.730, 0.720, -0.790),
     (-2.50, 0.770, 0.800, -0.790),
     (0.00, 0.770, 0.800, -0.790),
     (2.60, 0.760, 0.790, -0.760),
@@ -42,9 +42,12 @@ FUSE = [
     (5.85, 0.140, 0.540, 0.170),
     (6.05, 0.035, 0.480, 0.300),
 ]
-CANOPY = (-4.12, -3.12)                  # 風防
-SIDE_WIN = (-3.08, -2.66, 0.98, 1.52)     # 操縦席の側窓：z の範囲と真上からの角度の範囲（胴体の面をガラスにする）
-STRIPES = (1.88, 1.93, 1.98)             # 胴体側面の紺の細線（真上からの角度）と下面の銀灰の境目
+# 操縦席の窓：風防と側窓がひと続きの黒いガラス（前は機首の横まで回り込み、屋根は不透明）。
+# 胴体の面ごとに glass_at(z, phi) でガラスにする。CANOPY はその範囲（断面を細かく切る所）
+CANOPY = (-4.45, -2.65)
+WIN_LOW = 1.50                           # ガラスの下の縁（真上からの角度）
+WIN_ROOF = 0.70                          # 屋根（不透明）の幅（真上からの角度）
+STRIPES = (1.88, 1.93, 1.98)             # 下面の銀灰の境目（真上からの角度。頂点の列を通すための線）
 STRIPE_Z = (-5.20, 5.40)
 WY = -0.50                               # 主翼の付け根の高さ（低翼）
 DIHEDRAL = math.radians(4.0)
@@ -81,13 +84,25 @@ def fuse_point(z, a):
 
 
 def canopy_limit(z):
-    """風防（前は細く、操縦席の横で横窓まで広がる）。"""
-    zc, hl = (CANOPY[0] + CANOPY[1]) / 2, (CANOPY[1] - CANOPY[0]) / 2
-    u = (z - zc) / hl
-    if abs(u) >= 1:
-        return 0.0
-    p = 1.5 if u < 0 else 5.0
-    return 1.22 * (1 - abs(u) ** p) ** (1 / p)
+    """ふくらんだキャノピーは無い（窓は胴体の面をガラスにする）。"""
+    return 0.0
+
+
+def win_d(z, y, ny):
+    """操縦席の窓（風防＋側窓のひと続きの黒い形）の内側までの距離のめやす [m]（正が内側）。
+    前の縁は下ほど前へ（機首の横へ回り込む）、後ろの縁は下ほど前へ斜め、下の縁は機首へ上がる、
+    屋根（z > -3.40 の上向きの面）は不透明。numpy の配列でも数でも使える。"""
+    zf = -3.95 - 0.70 * np.clip((0.62 - y) / 0.50, 0.0, 1.0)
+    za = -2.70 - 0.45 * np.clip((0.62 - y) / 0.60, 0.0, 1.0)
+    ylow = np.interp(z, [-4.7, -3.8, -2.5], [0.16, 0.02, 0.02])
+    roof = np.where(z > -3.40, (0.80 - ny) * 0.8, 1.0)
+    return np.minimum(np.minimum(z - zf, za - z), np.minimum(y - ylow, roof))
+
+
+def glass_at(z, phi):
+    """胴体の面をガラス（透ける）にするか。描く窓の形より 4 cm 内側（ギザギザの縁は黒い塗りに隠れる）。"""
+    p = fuse_point(z, math.pi / 2 - phi)
+    return phi < 2.2 and float(win_d(z, p.y, math.cos(phi))) > 0.04
 
 
 def materials():
@@ -95,7 +110,7 @@ def materials():
         'white': C.principled('paint_white', (0.82, 0.82, 0.80), rough=0.18, coat=0.8, coat_rough=0.04),
         'silver': C.principled('paint_silver', (0.42, 0.43, 0.44), rough=0.25, metal=0.4, coat=0.7),
         'navy': C.principled('stripe_navy', (0.02, 0.03, 0.09), rough=0.22, coat=0.7),
-        'glass': C.principled('canopy_glass', (0.02, 0.028, 0.034), rough=0.02, alpha=0.40),
+        'glass': C.principled('canopy_glass', (0.015, 0.02, 0.025), rough=0.02, alpha=0.80),
         'frame': C.principled('canopy_frame', (0.04, 0.04, 0.045), rough=0.4),
         'tire': C.principled('tire_rubber', (0.018, 0.018, 0.02), rough=0.9),
         'metal': C.principled('steel', (0.62, 0.63, 0.64), rough=0.3, metal=1.0),
@@ -113,7 +128,7 @@ def build_fuselage(M, kc, kb, rows):
     zs = [z0 + (z1 - z0) * (1 - math.cos(j / rows * math.pi)) / 2 for j in range(rows + 1)]
     n = rows // 3
     zs += [CANOPY[0] + (CANOPY[1] - CANOPY[0]) * (1 - math.cos(k / n * math.pi)) / 2 for k in range(n + 1)]
-    zs += list(STRIPE_Z) + list(SIDE_WIN[:2])
+    zs += list(STRIPE_Z)
     zs = sorted(set(round(z, 5) for z in zs))
     zs = [z for k, z in enumerate(zs) if k == 0 or z - zs[k - 1] > 0.003]
     mats = [M['white'], M['navy'], M['glass'], M['frame'], M['silver']]
@@ -125,14 +140,12 @@ def build_fuselage(M, kc, kb, rows):
             return 3
         if kind == 'cap':
             return 0
-        if SIDE_WIN[0] < z < SIDE_WIN[1] and SIDE_WIN[2] < phi < SIDE_WIN[3]:
+        if glass_at(z, phi):
             return 2
         if phi > STRIPES[2]:
             return 4
-        if STRIPE_Z[0] < z < STRIPE_Z[1] and STRIPES[0] < phi < STRIPES[1]:
-            return 1
         return 0
-    return C.canopy_fuselage('fuselage', fuse_point, zs, canopy_limit, kc, kb, mats, rule, lines=tuple(sorted(STRIPES + SIDE_WIN[2:])))
+    return C.canopy_fuselage('fuselage', fuse_point, zs, canopy_limit, kc, kb, mats, rule, lines=STRIPES)
 
 
 def wing_stations(side, x0, x1, n):
@@ -349,17 +362,26 @@ def surface_features(S):
     up, down = N[:, 1] > 0.35, N[:, 1] < -0.3
     side = np.abs(N[:, 0]) > 0.55
     S.bugs(np.where(fu, 0.4, np.where(wing | nac, 0.8, 0.3)))
-    # 客室の窓（片側 5 枚、角の丸い四角）を濃い色で描く。左前は乗降口（エアステア）の扉
-    for zc in (-1.70, -0.85, 0.0, 0.85, 1.70):
-        d = np.maximum(np.abs(z - zc) / 0.20, np.abs(y - 0.30) / 0.24)
-        w = ss(1.04, 0.96, d) * fu * side
+    # 客室の窓（片側 4 枚、角の丸い小さめの四角）を濃い色で描く。左前は乗降口（エアステア）の扉
+    for zc in (-1.55, -0.70, 0.15, 1.00):
+        d = np.hypot(np.maximum(np.abs(z - zc) - 0.07, 0) / 0.09, np.maximum(np.abs(y - 0.30) - 0.09, 0) / 0.09)
+        w = ss(1.06, 0.94, d) * fu * side
         S.paint((0.02, 0.025, 0.03), w, rough=0.05, height=-0.0004)
-        S.line(d - 1.10, mask=fu * side, width=0.002)
+        S.line(d - 1.25, mask=fu * side, width=0.002)
+    # 操縦席の窓のまわり：ガラスと同じ黒で窓の形を描く（ガラスの面のギザギザの縁を隠す）
+    S.paint((0.015, 0.02, 0.025), ss(-0.006, 0.006, win_d(z, y, N[:, 1])) * fu, rough=0.04)
+    # 胴体の帯：機首の先から操縦席の窓の下を通って客室の窓の下を後ろへ、尾部で尾翼の付け根へ跳ね上がる紺の線
+    zk = [-5.95, -4.80, -3.60, -2.00, 2.20, 3.80, 5.00, 6.05]
+    yk = [-0.17, -0.12, -0.02, 0.00, 0.00, 0.12, 0.34, 0.47]
+    yl = np.interp(z, zk, yk)
+    band = ss(0.030, 0.022, np.abs(y - yl)) * fu * (np.abs(N[:, 1]) < 0.85)
+    S.paint((0.02, 0.03, 0.09), band, rough=0.22)
+    S.paint((0.02, 0.03, 0.09), ss(0.012, 0.008, np.abs(y - yl + 0.060)) * fu * (z > -4.5) * (np.abs(N[:, 1]) < 0.85), rough=0.22)
     door = fu & (x < 0) & side
-    dd = np.maximum(np.abs(z + 2.35) / 0.36, np.abs(y - 0.05) / 0.62)
+    dd = np.maximum(np.abs(z + 2.20) / 0.36, np.abs(y - 0.05) / 0.62)
     S.line(dd - 1.0, mask=door)
-    S.line(np.hypot(z + 2.35, y - 0.30) - 0.09, mask=door)          # 扉の窓
-    S.paint((0.02, 0.025, 0.03), door * ss(0.095, 0.085, np.hypot(z + 2.35, y - 0.30)), rough=0.05)
+    S.line(np.hypot(z + 2.20, y - 0.30) - 0.09, mask=door)          # 扉の窓
+    S.paint((0.02, 0.025, 0.03), door * ss(0.095, 0.085, np.hypot(z + 2.20, y - 0.30)), rough=0.05)
     # パネルライン：胴体の輪切りの継ぎ目、機首の点検口、主翼の燃料口
     for zz in (-4.3, -2.75, 2.45, 3.55, 4.6):
         S.line(z - zz, mask=fu)
@@ -381,7 +403,7 @@ def build(detail=True):
     root = bpy.data.objects.new('HondaJet' + ('' if detail else '_lod1'), None)
     root.empty_display_type = 'ARROWS'
     col.objects.link(root)
-    kc, kb, rows, m, nspan = (12, 30, 110, 20, 12) if detail else (4, 12, 34, 8, 4)
+    kc, kb, rows, m, nspan = (12, 80, 140, 20, 12) if detail else (4, 12, 34, 8, 4)
     fuse = build_fuselage(M, kc, kb, rows)
     objs = [fuse]
     # 並列複座：左席が機長（本人、pilot_1）、右席に副操縦士

@@ -95,7 +95,7 @@ def yoke(name, pivot, M):
 def build():
     M = P.materials(COLORS)
     objs = []
-    o, _ = P.shell_rim_frame(HJ, M, (-4.2, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.15)
+    o, _ = P.shell_rim_frame(HJ, M, (-3.95, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.05, bulkhead_top=0.16)
     objs += o
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
