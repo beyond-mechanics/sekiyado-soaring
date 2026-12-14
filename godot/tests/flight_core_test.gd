@@ -4,7 +4,8 @@
 # まとめて動かすときは godot/tests/run.sh。
 extends SceneTree
 
-const NAMES := ["glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "extra_takeoff_dash", "extra_roll_loop",
+const NAMES := ["glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "extra_takeoff_dash",
+	"shinden_takeoff_climb", "hondajet_takeoff_flaps", "hondajet_high_cruise", "extra_roll_loop",
 	"aerotow_release", "winch_assist", "winch_manual_release", "thermal_lifecycle"]
 # 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]（UE5 版の C++ と同じ基準）
 const TOL_POS := 0.05
@@ -49,8 +50,10 @@ func _load_scenario(file: String) -> Dictionary:
 				sc.launch = _num(t[6])
 			"seg":
 				var v := []
-				for i in 7:
+				for i in t.size() - 2:
 					v.append(_num(t[i + 2]))
+				while v.size() < 9:
+					v.append(NAN)
 				sc.segs.append({"step": t[1].to_int(), "v": v})
 	return sc
 
@@ -124,6 +127,8 @@ func _run(dir: String, name: String) -> bool:
 			if not is_nan(v[4]): FlightModel.clamp_trim(s, v[4])
 			if not is_nan(v[5]): s.engine_on = v[5] != 0.0
 			if not is_nan(v[6]): s.throttle = v[6]
+			if not is_nan(v[7]): s.gear_up = v[7] != 0.0
+			if not is_nan(v[8]): s.wheel_brake = v[8]
 			seg_i += 1
 		var t_now := i * dt
 		if tow != null and tow.attached and sc.release >= 0.0 and t_now >= sc.release - 1e-9:

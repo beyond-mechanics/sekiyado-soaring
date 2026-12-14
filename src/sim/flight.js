@@ -30,6 +30,25 @@ export const AIRCRAFT = {
     name: 'Extra 330LX（曲技機）', mass: 870, S: 10.7, span: 7.5, CLa: 4.6, alpha0: 0, CLmax: 1.25,
     CD0: 0.031, k: 0.081, CLhi: 0.9, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0, trim: 50, vne: 113, gearH: 1.12, groundAlpha: 0.10,
     mu: 0.05, brakeMu: 0.4, rollRate: 3.5, rollTau: 0.12, power: 235000, propEff: 0.8, staticThrust: 6500, aerobatic: true
+  },
+  // 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機。エンテ型・推進式）：全幅 11.114 m、全長 9.66 m、主翼面積 20.5 m²、
+  //   正規全備 4,928 kg、ハ43-42（離昇 2,130 hp、二段過給で 8,400 m で 1,660 hp）、6 翅 直径 3.4 m の推進式プロペラ。
+  //   計画値：最大 750 km/h（高度 8,700 m）、8,000 m まで 10 分 40 秒。試作 1 号機は 1945-08-03 に初飛行、計 3 回・約 45 分だけ飛んだ。
+  //   CD0・k・CLmax・フラップ・VNE は資料が無いので同時代の戦闘機からの推定。B／A は着陸フラップ（揚力 +0.6）。
+  //   critAlt：過給機の全開高度（ここまでは出力が落ちない）。torqueYaw：離陸滑走で右へ取られる（試験飛行の記録）
+  shinden: {
+    name: '震電 J7W1（試作戦闘機）', mass: 4928, S: 20.5, span: 11.114, CLa: 4.8, alpha0: -0.02, CLmax: 1.35,
+    CD0: 0.020, k: 0.066, CLhi: 1.0, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.03, flapCL: 0.6, CDgear: 0.012, trim: 85, vne: 200, gearH: 2.15, groundAlpha: 0.03,
+    mu: 0.04, brakeMu: 0.35, rollRate: 1.4, rollTau: 0.25, power: 1300000, propEff: 0.82, staticThrust: 17000, critAlt: 8400, torqueYaw: 0.05, aerobatic: true
+  },
+  // HondaJet HA-420（ホンダの小型ビジネスジェット）：全幅 12.12 m、全長 12.99 m、主翼面積 約 17.3 m²（縦横比 8.5）、
+  //   最大離陸重量 4,853〜5,034 kg（ここでは 2 名・燃料 6 割の 4,400 kg）、GE Honda HF120 ×2（各 2,050 lbf ≒ 9.1 kN）。
+  //   最大巡航 422 kt（約 780 km/h）、運用限界 270 KIAS・M0.72、最大運用高度 43,000 ft。主翼の上にエンジン（OTWEM）。
+  //   jet：推力は速度でほぼ変わらず高度とともに減る（ターボファン）。B／A は二重隙間フラップ（着陸 50°で揚力 +0.85）
+  hondajet: {
+    name: 'HondaJet HA-420（ビジネスジェット）', mass: 4400, S: 17.3, span: 12.12, CLa: 5.2, alpha0: -0.03, CLmax: 1.5,
+    CD0: 0.024, k: 0.047, CLhi: 1.1, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.05, flapCL: 0.85, CDgear: 0.015, trim: 85, vne: 139, gearH: 1.25, groundAlpha: 0.02,
+    mu: 0.025, brakeMu: 0.4, rollRate: 0.8, rollTau: 0.45, power: 1, staticThrust: 18200, jet: true
   }
 };
 
@@ -68,6 +87,7 @@ export function createState(type, opts) {
     airspeed: 0, ias: 0, onGround: !!opts.onGround, hasFlown: !opts.onGround,
     trim: a.trim, brake: 0, stall: 0, te: 0, teRaw: 0, lift: 0, g: 1,
     engine: { on: false, throttle: opts.onGround ? 1 : 0.65, rpm: 0 },
+    gearUp: false, wheelBrake: 0,
     time: 0, touchdown: null, prevV: 0, distance: 0, maxAgl: 0,
     aileron: 0, elevator: 0, rudder: 0, wheelSpin: 0
   };
@@ -85,11 +105,13 @@ export function trimAlpha(a, v) {
   return CL / a.CLa + a.alpha0;
 }
 
-function CLof(a, alpha) {
-  const stallA = a.CLmax / a.CLa + a.alpha0;
-  if (alpha <= stallA) return { CL: a.CLa * (alpha - a.alpha0), stall: 0 };
+// flap：フラップの下げ具合 0〜1（flapCL のある機体だけ。揚力曲線が flapCL だけ上へずれる）
+function CLof(a, alpha, flap = 0) {
+  const dCL = (a.flapCL || 0) * flap, CLmax = a.CLmax + dCL, alpha0 = a.alpha0 - dCL / a.CLa;
+  const stallA = CLmax / a.CLa + alpha0;
+  if (alpha <= stallA) return { CL: a.CLa * (alpha - alpha0), stall: 0 };
   const over = alpha - stallA;
-  return { CL: Math.max(0.75, a.CLmax - over * 4.0), stall: Math.min(1, over / 0.06) };
+  return { CL: Math.max(0.75, CLmax - over * 4.0), stall: Math.min(1, over / 0.06) };
 }
 
 /**
@@ -109,11 +131,18 @@ export function stepFlight(s, input, dt, env, assist) {
   let T = 0;
   if (a.power) {
     const e = s.engine, target = e.on ? 1800 + 3700 * e.throttle : 0;
-    e.rpm += (target - e.rpm) * Math.min(1, dt * (e.on ? 1.6 : 0.7));
+    e.rpm += (target - e.rpm) * Math.min(1, dt * (e.on ? (a.jet ? 0.6 : 1.6) : 0.7));   // ジェットは回転の上がりが遅い
     const p = Math.max(0, (e.rpm - 1400) / 4100);
     const Vf = Math.max(s.airspeed, 1);
-    T = e.on ? Math.min(a.staticThrust * p, a.power * p ** 1.5 * a.propEff / Vf) * (rho / RHO) : 0;   // 自然吸気なので出力は空気密度に比例
+    if (!e.on) T = 0;
+    else if (a.jet) T = a.staticThrust * p * (rho / RHO) ** 0.9 * Math.max(0.3, 1 - 0.0015 * s.airspeed);   // ターボファン：高度で減り、速度で少し減る
+    else {
+      // 自然吸気なら出力は空気密度に比例。過給機付き（critAlt）は全開高度までは落ちない
+      const dens = a.critAlt ? Math.min(1, rho / airDensity(a.critAlt)) : rho / RHO;
+      T = Math.min(a.staticThrust * p, a.power * p ** 1.5 * a.propEff / Vf) * dens;
+    }
   }
+  const flap = a.flapCL ? s.brake : 0;
 
   // 対気速度
   let ax = s.vx - wind.x, ay = s.vy - wind.y, az = s.vz - wind.z;
@@ -136,17 +165,19 @@ export function stepFlight(s, input, dt, env, assist) {
     s.beta += (0 - s.beta) * Math.min(1, dt * 4); s.p = 0;
     const alphaCmd = a.groundAlpha + Math.max(0, input.pitch) * 0.17 * authority;
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3);
-    const { CL } = CLof(a, s.alpha);
+    const { CL } = CLof(a, s.alpha, flap);
     const q = 0.5 * rho * Va * Va;
     const L = q * a.S * CL, D = q * a.S * (profileCD(a, CL) + a.k * CL * CL + brakeCD);
     const W = a.mass * G, N = Math.max(0, W - L - E.y);
-    const mu = a.mu + s.brake * a.brakeMu;
+    // 車輪ブレーキ：フラップのある機体は別のブレーキ（wheelBrake）、ほかはエアブレーキと同じ操作
+    const mu = a.mu + (a.flapCL ? s.wheelBrake : s.brake) * a.brakeMu;
     const fr = gs > 0.05 ? mu * N : 0;
     const acc = (T + E.x * hx + E.z * hz - D - fr) / a.mass;
     gs = Math.max(0, gs + acc * dt);
     // 方向：ラダー／前輪（左右キー＋ラダーキー）
     const steer = (input.roll * 0.9 + input.yaw) * 0.32 * Math.min(1, gs / 4 + 0.15);
     s.heading += steer * dt;
+    if (a.torqueYaw) s.heading += a.torqueYaw * T / a.staticThrust * dt;   // 強いプロペラの反トルクで機首が取られる
     s.bank += (0 - s.bank) * Math.min(1, dt * 4);
     s.vx = Math.sin(s.heading) * gs; s.vz = -Math.cos(s.heading) * gs; s.vy = 0;
     s.x += s.vx * dt; s.z += s.vz * dt;
@@ -166,13 +197,14 @@ export function stepFlight(s, input, dt, env, assist) {
     // 速度（動圧）が低いと舵の効きが落ちる
     const ias = V * sigma, eff = Math.min(1, ias / 18);
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3.2 * eff);
-    const { CL, stall } = CLof(a, s.alpha);
+    const { CL, stall } = CLof(a, s.alpha, flap);
     s.stall = stall;
     const q = 0.5 * rho * V * V;
     const L = q * a.S * CL;
     // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
     const hb = Math.max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
-    const CD = profileCD(a, CL) + a.k * ge * CL * CL + brakeCD + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
+    const CD = profileCD(a, CL) + a.k * ge * CL * CL + brakeCD + (a.CDgear && !s.gearUp ? a.CDgear : 0)
+      + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
     const D = q * a.S * CD;
     // 横・方向
     const effV = Math.min(1, ias / 20);
@@ -242,7 +274,7 @@ export function stepFlight(s, input, dt, env, assist) {
       const { along, cross } = runwayCoords(s.x, s.z);
       s.touchdown = {
         vs: s.vy, bank: s.bank, speed: s.airspeed, groundSpeed: Math.hypot(s.vx, s.vz),
-        onRunway: Math.abs(along) < RUNWAY_LENGTH / 2 && Math.abs(cross) < RUNWAY_WIDTH / 2, along, cross
+        onRunway: Math.abs(along) < RUNWAY_LENGTH / 2 && Math.abs(cross) < RUNWAY_WIDTH / 2, along, cross, gearUp: s.gearUp
       };
       s.onGround = true; s.y = g2;
       // 機軸方向へ速度をそろえる
