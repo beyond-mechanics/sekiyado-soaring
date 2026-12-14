@@ -32,11 +32,11 @@ GEAR_H = 2.00                            # 原点（プロペラ軸）の地面�
 FUSE = [
     (-5.55, 0.035, 0.030, -0.030),
     (-5.38, 0.150, 0.130, -0.150),
-    (-5.05, 0.290, 0.260, -0.300),
-    (-4.50, 0.400, 0.370, -0.420),
-    (-3.70, 0.480, 0.460, -0.520),
-    (-2.80, 0.530, 0.540, -0.580),
-    (-2.00, 0.560, 0.620, -0.610),
+    (-5.05, 0.290, 0.220, -0.300),
+    (-4.50, 0.400, 0.310, -0.420),
+    (-3.70, 0.480, 0.380, -0.520),
+    (-2.80, 0.530, 0.450, -0.580),
+    (-2.00, 0.560, 0.530, -0.610),
     (-1.20, 0.590, 0.730, -0.630),
     (-0.40, 0.620, 0.760, -0.640),
     (0.40, 0.650, 0.700, -0.640),
@@ -427,7 +427,7 @@ def build(detail=True):
     kc, kb, rows, m, nspan = (12, 28, 90, 20, 12) if detail else (4, 12, 30, 8, 4)
     fuse = build_fuselage(M, kc, kb, rows)
     objs = [fuse]
-    objs += C.cabin(fuse, [('pilot_1', (0.0, -0.18, -0.55), 'cloth', 'cap')], [((0, 0.24, -1.42), 0.62, 0.22)],
+    objs += C.cabin(fuse, [('pilot_1', (0.0, -0.06, -0.55), 'cloth', 'cap')], [((0, 0.24, -1.42), 0.62, 0.22)],
                     (CANOPY[0] - 0.3, CANOPY[1] + 0.3), detail)
     for side in (-1, 1):
         objs += build_wing(M, side, m, nspan)
@@ -441,7 +441,7 @@ def build(detail=True):
             col.objects.link(o)
         if o.parent is None:
             o.parent = root
-    for name, p in (('eye_left', V((0.0, 0.42, -0.66))), ('panel', V((0, 0.22, -1.40)))):
+    for name, p in (('eye_left', V((0.0, 0.56, -0.66))), ('panel', V((0, 0.22, -1.40)))):
         e = bpy.data.objects.new(name, None); e.location = sim(*p); e.parent = root; col.objects.link(e)
     root['source'] = 'blender/aircraft/shinden.py'
     root['span_m'] = 2 * WING[-1]['x']

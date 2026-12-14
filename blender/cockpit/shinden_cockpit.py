@@ -53,7 +53,7 @@ COLORS = {
     'glass': ((0.04, 0.06, 0.05), 0.05),
 }
 
-EYE = V((0.0, 0.42, -0.66))
+EYE = V((0.0, 0.56, -0.66))      # 機首越しに前が見える高さ（座席から目まで約 0.8 m）
 PANEL_ORIGIN = V((0, 0.20, -1.40))
 PANEL_TILT = math.radians(8)
 
@@ -67,7 +67,7 @@ def section(z):
 def build():
     M = P.materials(COLORS)
     objs = []
-    o, _ = P.shell_rim_frame(SH, M, (-1.95, 0.3), frame_w=0.06, floor_y=-0.25, bulkhead_z=-2.45)
+    o, _ = P.shell_rim_frame(SH, M, (-2.50, 0.3), frame_w=0.06, floor_y=-0.25, bulkhead_z=-2.45)
     objs += o
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
@@ -130,20 +130,20 @@ def build():
         objs += pp
         pedals.append(pp[0])
     seat_pan = C.box('seat_pan', 0.44, 0.06, 0.44, M['seat'], bevel=0.02)
-    P.place(seat_pan, V((0.0, -0.30, -0.45)))
+    P.place(seat_pan, V((0.0, -0.20, -0.45)))
     back = C.box('seat_back', 0.46, 0.70, 0.05, M['seat'], bevel=0.02)
     back.rotation_euler = (0.25, 0, 0)
-    P.place(back, V((0.0, 0.05, -0.16)), back.rotation_euler.to_matrix().to_4x4())
+    P.place(back, V((0.0, 0.15, -0.16)), back.rotation_euler.to_matrix().to_4x4())
     objs += [seat_pan, back]
     armor = C.box('head_armor', 0.36, 0.30, 0.06, M['console'], bevel=0.02)
-    P.place(armor, V((0.0, 0.62, -0.05)))
+    P.place(armor, V((0.0, 0.56, -0.05)))
     objs.append(armor)
 
     # ---- 自分の体
-    objs += P.legs('self', V((0.0, -0.22, -0.60)), 0.13, V((0.0, -0.02, -1.08)), V((0.0, -0.40, -1.58)), M, pedal_parents=pedals)
-    objs += P.torso('self_torso', V((0.0, 0.14, -0.58)), (0.19, 0.27, 0.13), M)
-    objs += P.harness('harness', V((0.0, 0.00, -0.72)), [V((-0.21, -0.18, -0.52)), V((0.21, -0.18, -0.52))],
-                      [V((-0.10, 0.40, -0.55)), V((0.10, 0.40, -0.55))], M)
+    objs += P.legs('self', V((0.0, -0.12, -0.60)), 0.13, V((0.0, -0.02, -1.08)), V((0.0, -0.40, -1.58)), M, pedal_parents=pedals)
+    objs += P.torso('self_torso', V((0.0, 0.26, -0.58)), (0.19, 0.27, 0.13), M)
+    objs += P.harness('harness', V((0.0, 0.10, -0.72)), [V((-0.21, -0.08, -0.52)), V((0.21, -0.08, -0.52))],
+                      [V((-0.10, 0.52, -0.55)), V((0.10, 0.52, -0.55))], M)
     objs.append(P.empty('shoulder_R', V((EYE.x + 0.17, EYE.y - 0.24, EYE.z + 0.06))))
     objs.append(P.empty('eye', EYE))
     return objs
