@@ -22,8 +22,18 @@ export const AIRCRAFT = {
     name: 'SUPER DIMONA TC100', mass: 770, S: 15.3, span: 16.3, CLa: 5.3, alpha0: -0.04, CLmax: 1.75,
     CD0: 0.016, k: 0.0215, CLhi: 1.1, kHi: 0.03, CLlo: 0.35, kLo: 0.02, CDbrake: 0.07, trim: 28, vne: 72, gearH: 1.25, groundAlpha: 0.02,
     mu: 0.06, brakeMu: 0.35, rollRate: 0.6, rollTau: 0.4, power: 73500, propEff: 0.58, staticThrust: 2100
+  },
+  // Extra 330LX（タンデム複座の曲技機、Lycoming AEIO-580 315 hp）：翼幅 7.5 m、翼面積 10.7 m²、2 名で約 870 kg、対称翼。
+  //   失速 約 115 km/h、水平最大 約 340 km/h、VNE 407 km/h、ロール 200°/s 程度（実機は 400°/s 超、キーボードで扱える速さに）。
+  //   エアブレーキは無い（CDbrake 0、B／A は地上の車輪ブレーキだけ）
+  extra: {
+    name: 'Extra 330LX（曲技機）', mass: 870, S: 10.7, span: 7.5, CLa: 4.6, alpha0: 0, CLmax: 1.25,
+    CD0: 0.031, k: 0.081, CLhi: 0.9, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0, trim: 50, vne: 113, gearH: 1.12, groundAlpha: 0.10,
+    mu: 0.05, brakeMu: 0.4, rollRate: 3.5, rollTau: 0.12, power: 235000, propEff: 0.8, staticThrust: 6500, aerobatic: true
   }
 };
+
+function wrapPi(x) { return x - 2 * Math.PI * Math.floor((x + Math.PI) / (2 * Math.PI)); }
 
 // 形状抗力係数（揚力係数で変わる）
 export function profileCD(a, CL) {
@@ -175,7 +185,7 @@ export function stepFlight(s, input, dt, env, assist) {
     const hs = a.span * 0.5, rgx = Math.cos(s.heading), rgz = Math.sin(s.heading);
     const wl = atmo.lift(s.x - rgx * hs, s.z - rgz * hs, Math.max(0, agl), s.time), wr = atmo.lift(s.x + rgx * hs, s.z + rgz * hs, Math.max(0, agl), s.time);
     const disturb = (wl - wr) / a.span + wind.roll;
-    if (assist) {
+    if (assist && !a.aerobatic) {
       const target = input.roll * 0.95, b0 = s.bank;
       s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * effV) + disturb * 0.3 * dt;
       s.p = (s.bank - b0) / dt;
@@ -189,7 +199,10 @@ export function stepFlight(s, input, dt, env, assist) {
     }
     // 失速時は片翼が落ちる
     if (stall > 0.4) s.bank += Math.sin(s.time * 0.7 + 1.3) * stall * 0.9 * dt;
-    s.bank = Math.max(-1.35, Math.min(1.35, s.bank));
+    // 曲技機は横転できる（傾きは ±π で一周）。ほかは ±77° で止める
+    if (a.aerobatic) s.bank = wrapPi(s.bank);
+    else s.bank = Math.max(-1.35, Math.min(1.35, s.bank));
+    const hv0 = Math.atan2(ax, -az);
 
     // 右方向ベクトル r = v × up、揚力方向 = (r × v)·cos(bank) + r·sin(bank)
     let rx = -vz, rz = vx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
@@ -211,9 +224,16 @@ export function stepFlight(s, input, dt, env, assist) {
     ax = s.vx - wind.x; ay = s.vy - wind.y; az = s.vz - wind.z;
     V = Math.hypot(ax, ay, az);
     s.airspeed = V; s.ias = V * sigma;
-    s.heading = Math.atan2(ax, -az) + s.beta;
+    const hv1 = Math.atan2(ax, -az);
+    s.heading = hv1 + s.beta;
     const gamma = Math.asin(Math.max(-1, Math.min(1, ay / Math.max(V, 0.1))));
-    s.pitch = gamma + s.alpha - 0.03;
+    if (a.aerobatic) {
+      // 宙返りの頂点（真上・真下を越える）で飛行方向の水平成分が反転したら、傾きの基準も裏返る（bank + π）
+      if (Math.abs(wrapPi(hv1 - hv0)) > Math.PI / 2 && Math.abs(gamma) > 1.0) s.bank = wrapPi(s.bank + Math.PI);
+      s.pitch = gamma + (s.alpha - 0.03) * Math.cos(s.bank);   // 背面では迎角の分だけ機首が下がる
+    } else {
+      s.pitch = gamma + s.alpha - 0.03;
+    }
     s.maxAgl = Math.max(s.maxAgl, agl);
 
     // 接地判定

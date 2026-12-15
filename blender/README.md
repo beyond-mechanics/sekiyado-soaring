@@ -8,11 +8,13 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 |---|---|---|
 | `aircraft/duo_discus_t.py` | `assets/data/models/duo_discus_t.glb`（LOD0）・`duo_discus_t_lod1.glb`（LOD1） | 複座グライダー Duo Discus T の外形 |
 | `aircraft/super_dimona.py` | `super_dimona.glb`・`super_dimona_lod1.glb` | モーターグライダー Super Dimona TC100（赤い 2 本線、白いプロペラの先端だけ赤） |
+| `aircraft/extra_330.py` | `godot/data/models/extra_330.glb`・`extra_330_lod1.glb` | 曲技機 Extra 330LX 風の低翼タンデム尾輪機（Godot 専用。白地に赤い翼端・方向舵、登録記号なし）。地上の尾下がり角は AircraftVisual が付ける |
 | `props/glider_trailer.py` | `glider_trailer.glb`・`_lod1` | グライダー運搬用の密閉トレーラー（ピストの横に 3 台） |
 | `props/windsock.py` | `windsock.glb`・`_lod1` | 吹き流し（風向で回り、風が弱いと垂れる） |
 | `props/pist_tent.py` | `pist_tent.glb`・`_lod1` | ピストのワンタッチテント・机・椅子・クーラーボックス・無線機 |
 | `cockpit/duo_discus_t_cockpit.py` | `godot/data/models/cockpit_duo_discus_t.glb` | Duo Discus T 前席の内装（Godot のコックピット視点用） |
 | `cockpit/super_dimona_cockpit.py` | `godot/data/models/cockpit_super_dimona.glb` | Super Dimona の両席の内装（同上） |
+| `cockpit/extra_330_cockpit.py` | `godot/data/models/cockpit_extra_330.glb` | Extra 330LX の後席（機長席）の内装。前席は空席 |
 
 小物の置き場所は `src/world/props.js` の `PLACES`（滑走路座標）。実際の位置が分かったらここを直します。
 
@@ -70,6 +72,8 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 ```bash
 python blender/cockpit/duo_discus_t_cockpit.py --out godot/data/models
 python blender/cockpit/super_dimona_cockpit.py --out godot/data/models
+python blender/aircraft/extra_330.py --out godot/data/models
+python blender/cockpit/extra_330_cockpit.py --out godot/data/models
 godot --headless --path godot --import     # 取り込み直し
 ```
 

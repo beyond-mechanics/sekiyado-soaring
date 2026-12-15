@@ -32,6 +32,10 @@ var winch: Winch.State = null
 var winch_force := Vector3.ZERO
 var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切れる（訓練でないときは -1）
 var break_note_until := -1.0
+var smoke: SmokeTrail                  # 曲技機のスモーク（K キー）
+var smoke_on := false
+var judge := FigureJudge.new()         # 曲技（横転・宙返り）の判定
+var g_vignette: GVignette              # 大きな荷重で視界が狭くなる（室内ビューだけ）
 var height: Callable
 
 var models := {}
@@ -102,6 +106,7 @@ func _ready() -> void:
 		if shot_args.has(k):
 			settings[k] = shot_args[k] if typeof(settings[k]) == TYPE_STRING else float(shot_args[k])
 	settings.quality = int(settings.quality)
+	smoke_on = shot_args.has("smoke")
 
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
@@ -173,8 +178,8 @@ func _ready() -> void:
 	_build_environment()
 	_build_props()
 	# 自機は画質「軽量」でも詳細モデル：簡略モデル（_lod1）の胴体はコックピット内装と面が重なり、室内視点で縞（Z ファイティング）になる
-	for k in ["glider", "dimona"]:
-		models[k] = AircraftVisual.create("duo_discus_t" if k == "glider" else "super_dimona", 1)
+	for k in ["glider", "dimona", "extra"]:
+		models[k] = AircraftVisual.create(Cockpit.MODELS[k], 1)
 		add_child(models[k])
 		cockpits[k] = Cockpit.create(models[k], k)
 	sound = SimAudio.new()
@@ -460,6 +465,7 @@ func _update_guide(dt: float) -> void:
 func reset_flight(fly: bool) -> void:
 	if recorder.recording:
 		_stop_rec("")
+	judge.reset()
 	for k in models:
 		models[k]._flex_started = false   # 主翼のしなりを新しい状態からやり直す
 	_apply_weather()
@@ -469,7 +475,7 @@ func reset_flight(fly: bool) -> void:
 	var fail := mode == "winchfail"
 	if fail:
 		mode = "winch"
-	if type == "dimona" and mode in ["winch", "tow"]:
+	if type != "glider" and mode in ["winch", "tow"]:   # エンジン付きは自力離陸
 		mode = "powered"
 	if type == "glider" and mode == "powered":
 		mode = "winch"
@@ -514,8 +520,8 @@ func reset_flight(fly: bool) -> void:
 	touch_pos = Vector3.INF
 	if not on_ground:
 		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
-	if type == "dimona":
-		s.engine_on = on_ground
+	if s.a.power > 0.0:
+		s.engine_on = on_ground or type == "extra"   # 曲技機は空中でもエンジンをかけたまま
 	tow = null
 	winch = null
 	if mode == "tow":
@@ -556,7 +562,7 @@ func _physics_process(dt: float) -> void:
 	if not active or paused:
 		return
 	_update_airbrake(dt)
-	if s.type == "dimona":
+	if s.a.power > 0.0:
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
 		# ゲームパッドの右トリガー＝スロットル（一度引いたら以後はトリガーの位置どおり）
 		var pads := Input.get_connected_joypads()
@@ -584,6 +590,9 @@ func _physics_process(dt: float) -> void:
 		FlightModel.step(s, ctl, dt, atmo, height, settings.assist)
 		if tow != null:
 			Tow.step_departure(tow, dt)
+	var fig := judge.step(s, dt)
+	if fig != "":
+		_flash(fig, 5.0)
 	# 航跡（0.5 秒ごと）と接地点
 	_track_t += dt
 	if _track_t >= 0.5 and not s.on_ground:
@@ -721,7 +730,7 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_R:
 			_detach(false)
 		KEY_E:
-			if s.type == "dimona":
+			if s.a.power > 0.0:
 				s.engine_on = not s.engine_on
 				_flash("エンジン " + ("始動" if s.engine_on else "停止"))
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
@@ -743,6 +752,10 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_L:
 			pattern_on = not pattern_on
 			_flash("場周ガイド " + ("ON" if pattern_on else "OFF"))
+		KEY_K:
+			if s.a.aerobatic:
+				smoke_on = not smoke_on
+				_flash("スモーク " + ("ON" if smoke_on else "OFF"))
 		KEY_G:
 			settings.guide = not settings.guide
 			_flash("上昇気流ガイド " + ("ON" if settings.guide else "OFF"))
@@ -801,13 +814,13 @@ func _finish(title: String, text: String) -> void:
 	track_view.visible = track.size() >= 2
 	if track_view.visible:
 		var pts := pattern_guide.pts if str(settings.pattern) != "off" else PackedVector3Array()
-		track_view.setup(mini_map.photo, mini_map.meta, track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
+		track_view.setup(mini_map.layers(), track, pts, pts[pts.size() - 1] if pts.size() > 0 else Vector3.INF, touch_pos)
 	result_panel.visible = true
 
 
-func _flash(t: String) -> void:
+func _flash(t: String, sec := 1.8) -> void:
 	flash_text = t
-	flash_until = Time.get_ticks_msec() / 1000.0 + 1.8
+	flash_until = Time.get_ticks_msec() / 1000.0 + sec
 
 
 # ---------------- 描画 ----------------
@@ -826,14 +839,24 @@ func _process(dt: float) -> void:
 		camera.look_at_from_position(p + Vector3(cos(t) * 16.0, 3.2, sin(t) * 16.0), p + Vector3(0, 0.8, 0), Vector3.UP)
 	else:
 		plane.apply(s, 0.0 if paused else dt)
+		if smoke == null:
+			smoke = SmokeTrail.create()
+			add_child(smoke)
+		smoke.follow(plane.to_global(Vector3(0, 0.15, 3.75)), smoke_on and s.a.aerobatic and not s.on_ground and active)
+		smoke.speed_scale = 0.0 if paused else 1.0
+		if g_vignette == null:
+			g_vignette = GVignette.new()
+			add_child(g_vignette)
+		g_vignette.update(s.g, 0.0 if paused else dt, cam_mode == 1 and active and not s.on_ground)
 		for k in cockpits:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
 			models[k].set_cockpit_view(cam_mode == 1)
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
+		# 音の回転数：Extra は 6 気筒（点火周波数 = rpm/20）で実回転は表示の 2700/5500 倍。Rotax（rpm/30）の式に合わせて 0.736 倍
 		var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
-		sound.update(dt, active and not paused, s.ias, s.rpm, s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
+		sound.update(dt, active and not paused, s.ias, s.rpm * (0.736 if s.type == "extra" else 1.0), s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
 			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
 		if active and not paused:
@@ -888,7 +911,7 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			camera.fov = 72.0 / look.z
 			camera.position = plane.to_global(plane.eye + cockpits[s.type].head_offset(s))
 			# 旋回中は旋回する側へ顔を向ける（見張りと、場周で滑走路を目で追う動き）。地上・マウスで見回し中は向けない
-			var want := 0.0 if s.on_ground or dragging else clampf(s.bank * 0.8, -0.6, 0.6)
+			var want := 0.0 if s.on_ground or dragging or absf(s.bank) > 1.4 else clampf(s.bank * 0.8, -0.6, 0.6)
 			_turn_look += (want - _turn_look) * (1.0 - exp(-dt * 1.2))
 			camera.basis = plane.basis * Basis.from_euler(Vector3(look.y - 0.14, look.x - _turn_look, 0.0), EULER_ORDER_YXZ)
 		2:
@@ -916,11 +939,22 @@ func _update_camera(dt: float, plane: AircraftVisual) -> void:
 			var dist := 22.0 * look.z
 			var yaw := s.heading + look.x
 			var target := Vector3(P.x - sin(yaw) * dist * cos(look.y + 0.12), P.y + 5.0 + sin(look.y + 0.12) * dist, P.z + cos(yaw) * dist * cos(look.y + 0.12))
+			var ahead := Vector3(P.x + sin(s.heading) * 12.0, P.y + 1.0, P.z - cos(s.heading) * 12.0)
+			if s.a.aerobatic:
+				# 曲技機：飛行方向（上下も含む）の後ろから追う。宙返りの頂点で機首方位が反転してもカメラが跳ばない
+				var vd := Vector3(s.vx, s.vy, s.vz)
+				vd = vd.normalized() if vd.length() > 1.0 else Vector3(sin(s.heading), 0, -cos(s.heading))
+				vd = vd.rotated(Vector3.UP, -look.x)
+				target = P - vd * dist * cos(look.y + 0.12) + Vector3.UP * (5.0 + sin(look.y + 0.12) * dist)
+				ahead = P + vd * 12.0
 			target.y = maxf(target.y, terrain.height(target.x, target.z) + 1.2)
 			var cp := camera.position.lerp(target, 1.0 - exp(-dt * 4.0))
 			if camera.position.distance_to(target) > 200.0:
 				cp = target
-			camera.look_at_from_position(cp, Vector3(P.x + sin(s.heading) * 12.0, P.y + 1.0, P.z - cos(s.heading) * 12.0), Vector3.UP)
+			var cam_up := Vector3.UP
+			if s.a.aerobatic and absf((ahead - cp).normalized().y) > 0.95:
+				cam_up = plane.basis.y   # 真上・真下を見るときは機体の上を画面の上に
+			camera.look_at_from_position(cp, ahead, cam_up)
 
 
 func _draw_lines(plane: AircraftVisual) -> void:
@@ -965,12 +999,21 @@ func _update_hud() -> void:
 	])
 	if s.stall > 0.3:
 		lines.append("！ 失速")
+	if not s.on_ground and s.ias > s.a.vne:
+		lines.append("！ 超過禁止速度（VNE %s）を超えています。機首を上げ、%sゆっくり減速" % [_spd(s.a.vne), "スロットルを絞って" if s.a.power > 0.0 else "エアブレーキは控えめに、"])
+	# 荷重：曲技機は常に、ほかは 1 G から大きく外れたときだけ出す。制限荷重の目安は Extra 330LX の 1 人乗り ±10 G、グライダー・モーターグライダーは実用類別の +5.3/−2.65 G
+	var g_lim := Vector2(-10.0, 10.0) if s.a.aerobatic else Vector2(-2.65, 5.3)
+	if not s.on_ground and (s.a.aerobatic or absf(s.g - 1.0) > 1.0):
+		var over := s.g > g_lim.y or s.g < g_lim.x
+		lines.append("荷重 %+.1f G%s" % [s.g, "  ！ 制限荷重（%+.1f / %+.1f G）を超えています" % [g_lim.y, g_lim.x] if over else ""])
 	if s.time < break_note_until:
 		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
 		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
-	if s.type == "dimona":
-		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm), roundi(s.throttle * 100.0)])
+	if smoke_on and s.a.aerobatic:
+		lines.append("スモーク ON（K）")
+	if s.a.power > 0.0:
+		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * (2700.0 / 5500.0 if s.type == "extra" else 1.0)), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
 		lines.append("ウインチ曳航  張力 %.1f kN  索角 %d°" % [winch.tension / 1000.0, roundi(rad_to_deg(winch.angle))])
 	elif tow != null and tow.attached:
@@ -983,7 +1026,7 @@ func _update_hud() -> void:
 		var inside := s.lift > 0.6
 		var rising := inside and s.te > 0.2
 		var label := "上昇気流：なし" if settings.thermals <= 0.0 else \
-			"上昇気流内 · エンジン併用" if s.type == "dimona" and s.engine_on and inside else \
+			"上昇気流内 · エンジン併用" if s.a.power > 0.0 and s.engine_on and inside else \
 			"上昇気流を探そう" if not inside else \
 			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
@@ -1012,14 +1055,15 @@ func _alt(h: float, w := 0) -> String:
 # 場周ガイド：曳航中と索切れ直後（10 秒）は出さず、対地 450 m より下（「場周経路」「着陸進入」では常に）で出す
 func _update_pattern(agl: float, hooked: bool) -> void:
 	var show: bool = pattern_on and str(settings.pattern) != "off" and active and not hooked and not s.on_ground \
-		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until   # 索切れ直後は判断の邪魔をしない
+		and (agl < 450.0 or settings.mode in ["pattern", "approach"]) and s.time >= break_note_until \
+		and Vector2(s.x, s.z).length() < 4500.0   # 滑走路から遠い（場外・帰る途中）ときと索切れ直後は出さない
 	pattern_guide.visible = show
 	mini_map.zoom_in = show
 	mini_map.pattern_pts = pattern_guide.pts
 	pattern_panel.visible = show and hud.visible
 	if show:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
-		var vt := (100.0 if s.type == "dimona" else 95.0) + float(settings.wind_speed) * 3.6 * 0.5
+		var vt: float = float({"dimona": 100.0, "extra": 140.0}.get(s.type, 95.0)) + float(settings.wind_speed) * 3.6 * 0.5
 		# RWY 18 に対する風：向かい風・追い風と横風
 		var wf := deg_to_rad(float(settings.wind_dir))   # 吹いてくる方位
 		var rel := wf - FlightModel.TAKEOFF_HEADING
@@ -1138,7 +1182,7 @@ func _build_ui() -> void:
 	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
-	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）"})
+	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h・横転と宙返りができる）"})
 	_option(grid, "mode", "発航", MODES)
 	_option(grid, "hour", "時刻", {7.5: "7 時半（朝）", 9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時", 16.3: "16 時 20 分（冬は夕焼け）"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})

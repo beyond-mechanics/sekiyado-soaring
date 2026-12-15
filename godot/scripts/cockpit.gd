@@ -8,10 +8,10 @@
 class_name Cockpit
 extends Node3D
 
-const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona"}
-const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42)}
+const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona", "extra": "extra_330"}
+const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42), "extra": Vector3(0, 0.50, -0.98)}
 # 室内ビューで隠す外形 glb の部品（この内装に同じものがあるもの）
-const HIDE := {"glider": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"], "dimona": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"]}
+const HIDE := {"glider": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"], "dimona": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"], "extra": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"]}
 const PX_PER_MM := 4.0
 const FACE_SCALE := 0.9          # 呼び径に対する文字盤の直径
 
@@ -397,6 +397,7 @@ func _build_yaw_string() -> void:
 	yaw = Node3D.new()
 	yaw.position = YAW_STRING[type]
 	add_child(yaw)
+	yaw.visible = type != "extra"   # 曲技機にはヨーストリングを付けない（滑り計の玉を見る）
 	var red := StandardMaterial3D.new()
 	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	red.albedo_color = Color8(0xd8, 0x34, 0x2a)
@@ -485,7 +486,7 @@ func _update_dials(s: FlightModel.State, dt: float, alt: float) -> void:
 		var n: Array = dial.needles
 		match dial.kind:
 			"asi":
-				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("asi", _lag("asi", s.ias * 3.6, 0.12, dt)))
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("asi", _lag("asi", s.ias * 3.6, 0.12, dt), type))
 			"alt":
 				var a := _lag("alt", alt, 0.15, dt)
 				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("alt", a))
@@ -493,7 +494,7 @@ func _update_dials(s: FlightModel.State, dt: float, alt: float) -> void:
 			"vario":
 				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("vario", _lag("vario", s.te, 0.6, dt)))
 			"rpm":
-				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("rpm", _lag("rpm", s.rpm, 0.2, dt)))
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("rpm", _lag("rpm", s.rpm * (2700.0 / 5500.0 if type == "extra" else 1.0), 0.2, dt), type))
 			"map":
 				var mp := lerpf(12.0, 28.0, s.throttle) if s.engine_on else 29.9 - s.y * 0.0011
 				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("map", _lag("map", mp, 0.3, dt)))

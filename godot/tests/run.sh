@@ -9,3 +9,5 @@ node "$ROOT/godot/tests/make_reference.mjs" "$OUT"
 # クラス名の一覧（.godot/）を作るため、最初に一度インポートする
 "$GODOT" --headless --path "$ROOT/godot" --import >/dev/null 2>&1 || true
 "$GODOT" --headless --path "$ROOT/godot" -s res://tests/flight_core_test.gd -- "$OUT"
+# 曲技（横転・宙返り）の判定
+"$GODOT" --headless --path "$ROOT/godot" -s res://tests/figure_judge_test.gd

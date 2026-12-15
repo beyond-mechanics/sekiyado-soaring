@@ -33,8 +33,19 @@ var aircraft := "glider"
 var font: Font = ThemeDB.fallback_font
 
 
-static func angle(kind: String, v: float) -> float:
-	var sc: Array = SCALES[kind]
+# 曲技機（Extra 330）は速度計とプロペラ回転計の目盛りの範囲が違う
+const SCALES_EXTRA := {
+	"asi": [50.0, 450.0, 20.0, 340.0],
+	"rpm": [0.0, 3500.0, -135.0, 135.0],
+}
+
+
+static func scale_of(ac: String, kind: String) -> Array:
+	return SCALES_EXTRA[kind] if ac == "extra" and SCALES_EXTRA.has(kind) else SCALES[kind]
+
+
+static func angle(kind: String, v: float, ac := "") -> float:
+	var sc: Array = scale_of(ac, kind)
 	var t: float = clampf((v - sc[0]) / (sc[1] - sc[0]), 0.0, 1.0) if kind != "alt" else (v - sc[0]) / (sc[1] - sc[0])
 	return sc[2] + (sc[3] - sc[2]) * t
 
@@ -54,10 +65,10 @@ func _text(pos: Vector2, txt: String, size: int, col: Color) -> void:
 
 
 func _ticks(c: Vector2, r: float, kind: String, step: float, major: float, label: Callable, lr := 0.70, size := 40) -> void:
-	var sc: Array = SCALES[kind]
+	var sc: Array = scale_of(aircraft, kind)
 	var v: float = sc[0]
 	while v <= sc[1] + 1e-6:
-		var a := angle(kind, v)
+		var a := angle(kind, v, aircraft)
 		var is_major := absf(v / major - roundf(v / major)) < 1e-4
 		var d := _dir(a)
 		draw_line(c + d * r * (0.80 if is_major else 0.88), c + d * r * 0.97, C_INK, 7.0 if is_major else 3.0, true)
@@ -69,13 +80,13 @@ func _ticks(c: Vector2, r: float, kind: String, step: float, major: float, label
 
 
 func _arc(c: Vector2, r: float, kind: String, from: float, to: float, col: Color, w := 14.0) -> void:
-	var a0 := deg_to_rad(angle(kind, from) - 90.0)
-	var a1 := deg_to_rad(angle(kind, to) - 90.0)
+	var a0 := deg_to_rad(angle(kind, from, aircraft) - 90.0)
+	var a1 := deg_to_rad(angle(kind, to, aircraft) - 90.0)
 	draw_arc(c, r, a0, a1, 32, col, w, true)
 
 
 func _redline(c: Vector2, r: float, kind: String, v: float) -> void:
-	var d := _dir(angle(kind, v))
+	var d := _dir(angle(kind, v, aircraft))
 	draw_line(c + d * r * 0.78, c + d * r * 0.99, C_RED, 9.0, true)
 
 
@@ -96,6 +107,14 @@ func _draw() -> void:
 
 
 func _face_asi(c: Vector2, r: float) -> void:
+	if aircraft == "extra":
+		_arc(c, r * 0.93, "asi", 115, 290, C_GREEN)
+		_arc(c, r * 0.93, "asi", 290, 407, C_YELLOW)
+		_redline(c, r, "asi", 407)
+		_ticks(c, r, "asi", 10, 50, func(v): return str(int(v)) if int(v) % 100 == 0 else "", 0.66, 38)
+		_text(c + Vector2(0, -r * 0.30), "km/h", 30, C_DIM)
+		_text(c + Vector2(0, r * 0.34), "AIRSPEED", 24, C_DIM)
+		return
 	if aircraft == "dimona":
 		_arc(c, r * 0.93, "asi", 70, 85, C_WHITE)
 		_arc(c, r * 0.93, "asi", 85, 180, C_GREEN)
@@ -106,7 +125,7 @@ func _face_asi(c: Vector2, r: float) -> void:
 		_arc(c, r * 0.93, "asi", 180, 250, C_YELLOW)
 		_redline(c, r, "asi", 250)
 		# 進入速度の黄色い三角
-		var d := _dir(angle("asi", 95))
+		var d := _dir(angle("asi", 95, aircraft))
 		var p := c + d * r * 0.99
 		var n := Vector2(-d.y, d.x)
 		draw_colored_polygon(PackedVector2Array([p, p - d * 26 + n * 13, p - d * 26 - n * 13]), C_YELLOW)
@@ -134,6 +153,13 @@ func _face_vario(c: Vector2, r: float) -> void:
 
 
 func _face_rpm(c: Vector2, r: float) -> void:
+	if aircraft == "extra":   # プロペラ回転数（定速プロペラ、最大 2700 rpm）
+		_arc(c, r * 0.93, "rpm", 1500, 2700, C_GREEN)
+		_redline(c, r, "rpm", 2700)
+		_ticks(c, r, "rpm", 100, 500, func(v): return str(int(v / 100)) if int(v) % 500 == 0 else "", 0.66, 40)
+		_text(c + Vector2(0, -r * 0.30), "RPM", 30, C_DIM)
+		_text(c + Vector2(0, r * 0.34), "×100", 26, C_DIM)
+		return
 	_arc(c, r * 0.93, "rpm", 1400, 5500, C_GREEN)
 	_arc(c, r * 0.93, "rpm", 5500, 5800, C_YELLOW)
 	_redline(c, r, "rpm", 5800)

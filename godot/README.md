@@ -24,9 +24,12 @@
 | `scripts/track_view.gd` | 着陸後の結果画面の図：着陸前の数分間の航跡を航空写真に高度で色分けして描き、場周ガイドの点線・接地目標・接地点を重ねる。右に接地点までの距離と高度の縦断図 |
 | `scripts/traffic.gd` | ほかのグライダー（メニューで 0・3・6 機）。生きている上昇気流の中を半径 60〜120 m で旋回して昇り、雲底の手前か気流が弱まるとほかの気流へ移る（同じ気流の中は同じ向きに回る）。FLARM の LED（3 km 以内の向き、500 m 以内は赤く点滅）と地図にも出す。飛行の計算とは別で、自機とはぶつからない |
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
-| `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナは回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
+| `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナと Extra は回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
 | `scripts/sim_audio.gd` | 効果音（風切り音・バリオ・エンジン・車輪・バフェット・索の離脱音）。音源ファイルは使わず起動時に合成 |
-| `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす |
+| `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす。機体は Duo Discus T・Super Dimona・Extra 330LX（曲技機、尾輪式なので地上では尾を下げて見せ、前席は空席。横転・宙返りができ、追尾カメラは飛行方向の後ろから追う） |
+| `scripts/smoke_trail.gd` | 曲技機のスモーク（CPUParticles3D、煙の粒は丸くぼかした板。濃さは color_ramp の不透明度、色はシェーダーで白に固定） |
+| `scripts/figure_judge.gd` | 曲技の判定（横転・宙返り）。終わったときに出来ばえ（高度・方位のずれ・最大荷重）を画面中央に出す。試験は `tests/figure_judge_test.gd`（`tests/run.sh` から） |
+| `scripts/g_vignette.gd` | 室内ビューで大きな荷重が続くと視界が狭く暗くなる（+5 G から）、マイナス荷重で赤くかすむ（−2.5 G から） |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |
 | `shaders/` | 地面（航空写真）と遠景（土地被覆の色分け） |
 | `data/` | `assets/data` から写した地図と機体（`node godot/tools/sync_data.mjs` で更新） |
@@ -61,8 +64,9 @@ JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与
 | Z / X | 方向舵 |
 | [ / ] | トリム −/+ 5 km/h |
 | B ／ A・Q | エアブレーキ（B で全開・閉、A で少しずつ開く・Q で少しずつ閉じる。ゲームパッドは左トリガー） |
+| K | スモーク（Extra 330LX だけ。空中に白い煙を残す） |
 | R | 曳航索・ウインチ索の切り離し |
-| E / W / S | エンジン、スロットル（ダイモナ） |
+| E / W / S | エンジン、スロットル（ディモナ・Extra） |
 | C | 視点（追尾／コックピット／外部／地上） |
 | G | 上昇気流ガイド |
 | L | 場周経路ガイド（対地 450 m より下で表示。発航「場周経路（ダウンウインドから）」で場周だけを練習できる） |

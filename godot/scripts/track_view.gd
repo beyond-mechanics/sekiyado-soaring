@@ -7,8 +7,7 @@ extends Control
 const MAP := 300.0     # 地図の 1 辺 [px]
 const PROF_W := 300.0  # 縦断図の幅 [px]
 
-var photo: Texture2D
-var meta := {}
+var layers := []   # MiniMap と同じ写真の重ね（粗い順）：[{tex, rect}]
 var track := PackedVector3Array()     # (x, 対地高度, z)
 var pattern := PackedVector3Array()   # 場周ガイドの点（高さは目標高度）
 var aim := Vector3.INF                # 接地目標（世界座標）
@@ -25,9 +24,8 @@ func _init() -> void:
 
 
 # 航跡のうち、接地前の最後の部分（高度 450 m 以下に降りてから）を中心に表示範囲を決める
-func setup(p_photo: Texture2D, p_meta: Dictionary, p_track: PackedVector3Array, p_pattern: PackedVector3Array, p_aim: Vector3, p_touch: Vector3) -> void:
-	photo = p_photo
-	meta = p_meta
+func setup(p_layers: Array, p_track: PackedVector3Array, p_pattern: PackedVector3Array, p_aim: Vector3, p_touch: Vector3) -> void:
+	layers = p_layers
 	pattern = p_pattern
 	aim = p_aim
 	touch = p_touch
@@ -47,8 +45,9 @@ func setup(p_photo: Texture2D, p_meta: Dictionary, p_track: PackedVector3Array, 
 	for p in pattern:
 		lo = lo.min(Vector2(p.x, p.z))
 		hi = hi.max(Vector2(p.x, p.z))
-	# 滑走路の両端も入れる
-	for e in [-750.0, 750.0]:
+	# 滑走路の近くに降りたときは滑走路の両端も入れる（場外着陸では航跡だけ）
+	var near_field := track.size() > 0 and Vector2(track[track.size() - 1].x, track[track.size() - 1].z).length() < 5000.0
+	for e in ([-750.0, 750.0] if near_field else []):
 		var q: Vector2 = Vector2(-sin(FlightModel.RUNWAY_HEADING), cos(FlightModel.RUNWAY_HEADING)) * float(e)
 		lo = lo.min(q)
 		hi = hi.max(q)
@@ -56,7 +55,7 @@ func setup(p_photo: Texture2D, p_meta: Dictionary, p_track: PackedVector3Array, 
 		lo = Vector2(-1000, -1000)
 		hi = Vector2(1000, 1000)
 	_c = (lo + hi) * 0.5
-	_vs = clampf(maxf(hi.x - lo.x, hi.y - lo.y) * 1.15, 2000.0, 8000.0)
+	_vs = clampf(maxf(hi.x - lo.x, hi.y - lo.y) * 1.15, 2000.0, 40000.0)
 	queue_redraw()
 
 
@@ -79,10 +78,18 @@ func _draw() -> void:
 	var tc := Color("#dfe8e4")
 	draw_string(_font, Vector2(0, 14), "飛んだ経路（高度で色分け）", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, tc)
 	var o := Vector2(0, 22)
-	if photo and not meta.is_empty():
-		var tw := float(photo.get_width()) / float(meta.size)
-		var src := Rect2((_c.x - _vs * 0.5 - float(meta.xmin)) * tw, (_c.y - _vs * 0.5 - float(meta.zmin)) * tw, _vs * tw, _vs * tw)
-		draw_texture_rect_region(photo, Rect2(o, Vector2(MAP, MAP)), src)
+	draw_rect(Rect2(o, Vector2(MAP, MAP)), Color(0.12, 0.17, 0.2))
+	var view := Rect2(_c - Vector2.ONE * _vs * 0.5, Vector2.ONE * _vs)
+	for L in layers:
+		var r: Rect2 = L.rect
+		var part := view.intersection(r)
+		if part.size.x <= 0.0 or part.size.y <= 0.0:
+			continue
+		var tex: Texture2D = L.tex
+		var tw := float(tex.get_width()) / r.size.x
+		var th := float(tex.get_height()) / r.size.y
+		var src := Rect2((part.position.x - r.position.x) * tw, (part.position.y - r.position.y) * th, part.size.x * tw, part.size.y * th)
+		draw_texture_rect_region(tex, Rect2(_mp(part.position.x, part.position.y), part.size / _vs * MAP), src)
 	draw_rect(Rect2(o, Vector2(MAP, MAP)), Color(0.06, 0.12, 0.14, 0.25))
 	var k := MAP / _vs
 	# 滑走路

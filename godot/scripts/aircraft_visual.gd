@@ -25,6 +25,13 @@ var _flex_started := false
 var self_pilot: Node3D                   # 室内ビューで隠す自分（前席・左席）
 var hide_in_cockpit: Array[Node3D] = []
 var _brake_k := 0.0
+# 尾輪式（Extra）：地上では尾が下がる。主輪の接地点を軸に機首上げで見せ、速度が付くと尾が上がる
+var ground_pitch := 0.0
+var main_contact := Vector3.ZERO
+var _tail_k := 0.0
+# 回っているプロペラ：羽根を隠して半透明の円板（実際の目に見える残像）に
+var prop_discs: Array[MeshInstance3D] = []
+var prop_blades: Array[Node3D] = []
 
 
 static func create(model: String, quality: int) -> AircraftVisual:
@@ -36,6 +43,13 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	v.add_child(root)
 	v._collect(root)
 	v._setup_wing(model)
+	v._setup_prop_discs()
+	if model == "extra_330":
+		v.ground_pitch = 0.20
+		v.main_contact = Vector3(0, -1.12, -0.92)
+		var p2 := v.find_child("pilot_2", true, false)   # 曲技機は 1 人で飛ぶ（前席は空席）
+		if p2 is Node3D:
+			p2.visible = false
 	return v
 
 
@@ -97,6 +111,14 @@ func _collect(n: Node) -> void:
 func apply(s: FlightModel.State, dt: float) -> void:
 	position = Vector3(s.x, s.y, s.z)
 	basis = Basis.from_euler(Vector3(s.pitch, -s.heading, -s.bank), EULER_ORDER_YXZ)
+	if ground_pitch > 0.0:
+		var gs := sqrt(s.vx * s.vx + s.vz * s.vz)
+		var k := clampf((24.0 - gs) / 10.0, 0.0, 1.0) if s.on_ground else 0.0
+		_tail_k = k if dt <= 0.0 else _tail_k + (k - _tail_k) * minf(1.0, dt * 2.5)
+		if _tail_k > 0.001:
+			var r := Basis(Vector3.RIGHT, ground_pitch * _tail_k)
+			position += basis * (main_contact - r * main_contact)
+			basis = basis * r
 	for a in ailerons:
 		var side := 1.0 if a.name.begins_with("aileron_L") else -1.0
 		var t: Transform3D = _rest[a]
@@ -115,9 +137,63 @@ func apply(s: FlightModel.State, dt: float) -> void:
 		var spin := sqrt(s.vx * s.vx + s.vz * s.vz) * dt / 0.25
 		for w in wheels:
 			w.rotate_object_local(Vector3.RIGHT, -spin)
+	var spinning := s.rpm > 900.0
 	for p in props:
 		p.rotate_object_local(Vector3.BACK, dt * s.rpm * 0.10472 * 0.35)
+	for b in prop_blades:
+		b.visible = not spinning
+	for d in prop_discs:
+		d.visible = spinning
+		(d.material_override as StandardMaterial3D).albedo_color.a = clampf(0.03 + s.rpm / 60000.0, 0.04, 0.10)
 	_bend_wings(s, dt)
+
+
+func _setup_prop_discs() -> void:
+	for p in props:
+		var r := 0.0
+		for c in p.get_children():
+			if c is Node3D and c.name.begins_with("prop_blade"):
+				prop_blades.append(c)
+				for m in c.find_children("*", "MeshInstance3D", true, false) + ([c] if c is MeshInstance3D else []):
+					var mi := m as MeshInstance3D
+					var box := mi.get_aabb()
+					var to_p := p.global_transform.affine_inverse() * mi.global_transform if p.is_inside_tree() else _rel(p, mi)
+					for k in 8:
+						var q: Vector3 = to_p * box.get_endpoint(k)
+						r = maxf(r, Vector2(q.x, q.y).length())
+		if r <= 0.1:
+			continue
+		var disc := CylinderMesh.new()
+		disc.top_radius = r
+		disc.bottom_radius = r
+		disc.height = 0.004
+		disc.radial_segments = 40
+		disc.rings = 1
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = Color(0.22, 0.22, 0.23, 0.08)
+		mat.roughness = 0.6
+		var mi := MeshInstance3D.new()
+		mi.name = "prop_disc"
+		mi.mesh = disc
+		mi.material_override = mat
+		mi.rotation = Vector3(PI / 2, 0, 0)    # 円柱の軸（Y）をプロペラ軸（Z）へ
+		mi.visible = false
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.add_child(mi)
+		prop_discs.append(mi)
+
+
+# p から見た n の変換（木に入る前でも親をたどって求める）
+static func _rel(p: Node3D, n: Node3D) -> Transform3D:
+	var t := Transform3D.IDENTITY
+	var cur: Node = n
+	while cur and cur != p:
+		if cur is Node3D:
+			t = (cur as Node3D).transform * t
+		cur = cur.get_parent()
+	return t
 
 
 # 室内ビュー：自分のパイロット（頭の中にカメラが入る）と、二重になる計器盤の庇を隠す
