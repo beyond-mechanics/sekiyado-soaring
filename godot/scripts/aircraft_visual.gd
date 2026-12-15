@@ -31,6 +31,11 @@ var _flex_v := 0.0
 var _flex_started := false
 var self_pilot: Node3D                   # 室内ビューで隠す自分（前席・左席）
 var hide_in_cockpit: Array[Node3D] = []
+# 胴体の面がそのまま窓の機体（ホンダジェット）：室内ビューでは胴体の裏面を描かない。窓の縁は面の大きさのギザギザなので、
+# 裏から見えると内装の窓枠（cockpit_*.glb の window_trim）の内側にはみ出して見える
+var _body_window_meshes: Array[MeshInstance3D] = []
+var _culled := {}                        # [胴体, 面番号] → 裏面を描かない材質
+var _cockpit_view := false
 var _brake_k := 0.0
 # 尾輪式（Extra）：地上では尾が下がる。主輪の接地点を軸に機首上げで見せ、速度が付くと尾が上がる
 var ground_pitch := 0.0
@@ -89,6 +94,8 @@ func _collect(n: Node) -> void:
 			var m := mesh.surface_get_material(i) as BaseMaterial3D
 			if m != null and m.resource_name.begins_with("canopy_glass") and m.albedo_color.a > 0.6:
 				m.cull_mode = BaseMaterial3D.CULL_BACK
+				if nm == "fuselage" and not n in _body_window_meshes:
+					_body_window_meshes.append(n)
 	if n is Node3D:
 		var n3 := n as Node3D
 		if nm in ["aileron_L", "aileron_R"]:
@@ -231,6 +238,20 @@ func set_cockpit_view(on: bool) -> void:
 		self_pilot.visible = not on
 	for n in hide_in_cockpit:
 		n.visible = not on
+	if on == _cockpit_view:
+		return
+	_cockpit_view = on
+	for mi in _body_window_meshes:
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null or m.cull_mode == BaseMaterial3D.CULL_BACK:
+				continue
+			var key := [mi, i]
+			if on and not _culled.has(key):
+				var c := m.duplicate() as BaseMaterial3D
+				c.cull_mode = BaseMaterial3D.CULL_BACK
+				_culled[key] = c
+			mi.set_surface_override_material(i, _culled[key] if on else null)
 
 
 # 主翼のしなり：翼が支える荷重（飛行中は荷重倍数、地上では揚力が付くまで 0 g＝自重で垂れる）に、

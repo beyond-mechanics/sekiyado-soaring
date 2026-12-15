@@ -31,8 +31,8 @@ FUSE = [
     (-5.75, 0.160, -0.010, -0.380),
     (-5.30, 0.330, 0.150, -0.570),
     (-4.70, 0.480, 0.330, -0.700),
-    (-4.00, 0.620, 0.530, -0.770),
-    (-3.30, 0.730, 0.720, -0.790),
+    (-4.00, 0.620, 0.430, -0.770),       # 風防の前の機首の上面は低く（操縦席から機首越しに前が見えるように。0.53 では目より高かった）
+    (-3.30, 0.730, 0.700, -0.790),
     (-2.50, 0.770, 0.800, -0.790),
     (0.00, 0.770, 0.800, -0.790),
     (2.60, 0.760, 0.790, -0.760),
@@ -92,11 +92,17 @@ def win_d(z, y, ny):
     """操縦席の窓（風防＋側窓のひと続きの黒い形）の内側までの距離のめやす [m]（正が内側）。
     前の縁は下ほど前へ（機首の横へ回り込む）、後ろの縁は下ほど前へ斜め、下の縁は機首へ上がる、
     屋根（z > -3.40 の上向きの面）は不透明。numpy の配列でも数でも使える。"""
+    t = win_terms(z, y, ny)
+    return np.minimum(np.minimum(t[0], t[1]), np.minimum(t[2], t[3]))
+
+
+def win_terms(z, y, ny):
+    """win_d の 4 つの縁（前・後ろ・下・屋根）それぞれまでの距離。内装の窓枠（cockpit/hondajet_cockpit.py）は角を丸めて使う。"""
     zf = -3.95 - 0.70 * np.clip((0.62 - y) / 0.50, 0.0, 1.0)
     za = -2.70 - 0.45 * np.clip((0.62 - y) / 0.60, 0.0, 1.0)
     ylow = np.interp(z, [-4.7, -3.8, -2.5], [0.16, 0.02, 0.02])
     roof = np.where(z > -3.40, (0.80 - ny) * 0.8, 1.0)
-    return np.minimum(np.minimum(z - zf, za - z), np.minimum(y - ylow, roof))
+    return z - zf, za - z, y - ylow, roof
 
 
 def glass_at(z, phi):
@@ -420,7 +426,7 @@ def build(detail=True):
             col.objects.link(o)
         if o.parent is None:
             o.parent = root
-    for name, p in (('eye_left', V((-0.34, 0.30, -2.82))), ('panel', V((0, 0.02, -3.38)))):
+    for name, p in (('eye_left', V((-0.34, 0.50, -2.82))), ('panel', V((0, 0.02, -3.38)))):
         e = bpy.data.objects.new(name, None); e.location = sim(*p); e.parent = root; col.objects.link(e)
     root['source'] = 'blender/aircraft/hondajet.py'
     root['span_m'] = 2 * WING[-1]['x']
