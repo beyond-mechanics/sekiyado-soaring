@@ -43,6 +43,11 @@ class Aircraft:
 	var propEff := 0.0
 	var staticThrust := 0.0
 	var aerobatic := false   # 横転・宙返りができる（曲技機）
+	var flapCL := 0.0        # フラップ全開での揚力の増分（あれば B／A がフラップ、車輪ブレーキは wheel_brake）
+	var CDgear := 0.0        # 脚を出しているときの抗力（引き込み脚の機体）
+	var critAlt := 0.0       # 過給機の全開高度 [m]（0 なら自然吸気）
+	var torqueYaw := 0.0     # 離陸滑走でプロペラの反トルクに取られる偏揺れ [rad/s]（全推力で）
+	var jet := false         # ターボファン（推力は高度で減り、速度ではあまり変わらない）
 
 
 static func aircraft(type: String) -> Aircraft:
@@ -58,6 +63,16 @@ static func aircraft(type: String) -> Aircraft:
 		v = {"name": "Extra 330LX（曲技機）", "mass": 870, "S": 10.7, "span": 7.5, "CLa": 4.6, "alpha0": 0.0, "CLmax": 1.25,
 			"CD0": 0.031, "k": 0.081, "CLhi": 0.9, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.0, "trim": 50, "vne": 113, "gearH": 1.12, "groundAlpha": 0.10,
 			"mu": 0.05, "brakeMu": 0.4, "rollRate": 3.5, "rollTau": 0.12, "power": 235000, "propEff": 0.8, "staticThrust": 6500, "aerobatic": true}
+	elif type == "shinden":
+		# 九州飛行機 J7W1 震電（試作局地戦闘機）。src/sim/flight.js の AIRCRAFT.shinden と同じ値（根拠もそちら）
+		v = {"name": "震電 J7W1（試作戦闘機）", "mass": 4928, "S": 20.5, "span": 11.114, "CLa": 4.8, "alpha0": -0.02, "CLmax": 1.35,
+			"CD0": 0.020, "k": 0.066, "CLhi": 1.0, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.03, "flapCL": 0.6, "CDgear": 0.012, "trim": 85, "vne": 200, "gearH": 2.0, "groundAlpha": 0.03,
+			"mu": 0.04, "brakeMu": 0.35, "rollRate": 1.4, "rollTau": 0.25, "power": 1300000, "propEff": 0.82, "staticThrust": 17000, "critAlt": 8400, "torqueYaw": 0.05, "aerobatic": true}
+	elif type == "hondajet":
+		# HondaJet HA-420（ビジネスジェット）。src/sim/flight.js の AIRCRAFT.hondajet と同じ値
+		v = {"name": "HondaJet HA-420（ビジネスジェット）", "mass": 4400, "S": 17.3, "span": 12.12, "CLa": 5.2, "alpha0": -0.03, "CLmax": 1.5,
+			"CD0": 0.024, "k": 0.047, "CLhi": 1.1, "kHi": 0.02, "CLlo": -1.0, "kLo": 0.0, "CDbrake": 0.05, "flapCL": 0.85, "CDgear": 0.015, "trim": 85, "vne": 139, "gearH": 1.25, "groundAlpha": 0.02,
+			"mu": 0.025, "brakeMu": 0.4, "rollRate": 0.8, "rollTau": 0.45, "power": 1, "propEff": 0, "staticThrust": 18200, "jet": true}
 	else:
 		v = {"name": "Duo Discus T（複座）", "mass": 620, "S": 16.4, "span": 20, "CLa": 5.6, "alpha0": -0.045, "CLmax": 1.5,
 			"CD0": 0.00874, "k": 0.01414, "CLhi": 1.0, "kHi": 0.04, "CLlo": 0.4, "kLo": 0.025, "CDbrake": 0.08, "trim": 25, "vne": 69.4, "gearH": 0.95, "groundAlpha": 0.06,
@@ -96,6 +111,8 @@ class State:
 	var engine_on := false
 	var throttle := 0.0
 	var rpm := 0.0
+	var gear_up := false      # 脚を引き込んでいる
+	var wheel_brake := 0.0    # 車輪ブレーキ 0〜1（フラップのある機体）
 	var time := 0.0
 	var touchdown = null   # Dictionary（接地の記録）または null
 	var prev_v := 0.0
@@ -174,13 +191,16 @@ static func trim_alpha(a: Aircraft, v: float) -> float:
 	return CL / a.CLa + a.alpha0
 
 
-# 迎角 → [CL, stall]
-static func cl_of(a: Aircraft, alpha: float) -> Vector2:
-	var stall_a := a.CLmax / a.CLa + a.alpha0
+# 迎角 → [CL, stall]。flap：フラップの下げ具合 0〜1（揚力曲線が flapCL だけ上へずれる）
+static func cl_of(a: Aircraft, alpha: float, flap := 0.0) -> Vector2:
+	var dCL := a.flapCL * flap
+	var CLmax := a.CLmax + dCL
+	var alpha0 := a.alpha0 - dCL / a.CLa
+	var stall_a := CLmax / a.CLa + alpha0
 	if alpha <= stall_a:
-		return Vector2(a.CLa * (alpha - a.alpha0), 0.0)
+		return Vector2(a.CLa * (alpha - alpha0), 0.0)
 	var over := alpha - stall_a
-	return Vector2(maxf(0.75, a.CLmax - over * 4.0), minf(1.0, over / 0.06))
+	return Vector2(maxf(0.75, CLmax - over * 4.0), minf(1.0, over / 0.06))
 
 
 static func _hypot3(x: float, y: float, z: float) -> float:
@@ -202,10 +222,18 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 	var T := 0.0
 	if a.power > 0.0:
 		var target := 1800.0 + 3700.0 * s.throttle if s.engine_on else 0.0
-		s.rpm += (target - s.rpm) * minf(1.0, dt * (1.6 if s.engine_on else 0.7))
+		s.rpm += (target - s.rpm) * minf(1.0, dt * ((0.6 if a.jet else 1.6) if s.engine_on else 0.7))   # ジェットは回転の上がりが遅い
 		var pw := maxf(0.0, (s.rpm - 1400.0) / 4100.0)
 		var Vf := maxf(s.airspeed, 1.0)
-		T = minf(a.staticThrust * pw, a.power * pow(pw, 1.5) * a.propEff / Vf) * (rho / RHO) if s.engine_on else 0.0
+		if not s.engine_on:
+			T = 0.0
+		elif a.jet:
+			T = a.staticThrust * pw * pow(rho / RHO, 0.9) * maxf(0.3, 1.0 - 0.0015 * s.airspeed)   # ターボファン
+		else:
+			# 自然吸気なら出力は空気密度に比例。過給機付き（critAlt）は全開高度までは落ちない
+			var dens := minf(1.0, rho / Atmo.air_density(a.critAlt)) if a.critAlt > 0.0 else rho / RHO
+			T = minf(a.staticThrust * pw, a.power * pow(pw, 1.5) * a.propEff / Vf) * dens
+	var flap := s.brake if a.flapCL > 0.0 else 0.0
 
 	# 対気速度
 	var ax := s.vx - wind.x
@@ -231,18 +259,20 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		s.p = 0.0
 		var alpha_cmd := a.groundAlpha + maxf(0.0, input.pitch) * 0.17 * authority
 		s.alpha += (alpha_cmd - s.alpha) * minf(1.0, dt * 3.0)
-		var CL := cl_of(a, s.alpha).x
+		var CL := cl_of(a, s.alpha, flap).x
 		var q := 0.5 * rho * Va * Va
 		var L := q * a.S * CL
 		var D := q * a.S * (profile_cd(a, CL) + a.k * CL * CL + brake_cd)
 		var W := a.mass * G
 		var N := maxf(0.0, W - L - ext.y)
-		var mu := a.mu + s.brake * a.brakeMu
+		var mu := a.mu + (s.wheel_brake if a.flapCL > 0.0 else s.brake) * a.brakeMu
 		var fr := mu * N if gs > 0.05 else 0.0
 		var acc := (T + ext.x * hx + ext.z * hz - D - fr) / a.mass
 		gs = maxf(0.0, gs + acc * dt)
 		var steer := (input.roll * 0.9 + input.yaw) * 0.32 * minf(1.0, gs / 4.0 + 0.15)
 		s.heading += steer * dt
+		if a.torqueYaw != 0.0:
+			s.heading += a.torqueYaw * T / a.staticThrust * dt   # 強いプロペラの反トルクで機首が取られる
 		s.bank += (0.0 - s.bank) * minf(1.0, dt * 4.0)
 		s.vx = sin(s.heading) * gs
 		s.vz = -cos(s.heading) * gs
@@ -275,7 +305,7 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		var ias := V * sigma
 		var eff := minf(1.0, ias / 18.0)
 		s.alpha += (alpha_cmd - s.alpha) * minf(1.0, dt * 3.2 * eff)
-		var cs := cl_of(a, s.alpha)
+		var cs := cl_of(a, s.alpha, flap)
 		var CL := cs.x
 		var stall := cs.y
 		s.stall = stall
@@ -284,7 +314,8 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 		# 地面効果（McCormick の近似）
 		var hb := maxf(0.05, (agl + a.gearH) / a.span)
 		var ge := (16.0 * hb * hb) / (1.0 + 16.0 * hb * hb)
-		var CD := profile_cd(a, CL) + a.k * ge * CL * CL + brake_cd + stall * 0.09 + absf(s.beta) * 0.03 + s.beta * s.beta * 0.5
+		var CD := profile_cd(a, CL) + a.k * ge * CL * CL + brake_cd + (a.CDgear if a.CDgear > 0.0 and not s.gear_up else 0.0) \
+			+ stall * 0.09 + absf(s.beta) * 0.03 + s.beta * s.beta * 0.5
 		var D := q * a.S * CD
 		# 横・方向
 		var effV := minf(1.0, ias / 20.0)
@@ -374,7 +405,7 @@ static func step(s: State, input: Input3, dt: float, atmo: Atmo, height: Callabl
 			var rc := runway_coords(s.x, s.z)
 			s.touchdown = {
 				"vs": s.vy, "bank": s.bank, "speed": s.airspeed, "ground_speed": sqrt(s.vx * s.vx + s.vz * s.vz),
-				"on_runway": absf(rc.x) < RUNWAY_LENGTH / 2.0 and absf(rc.y) < RUNWAY_WIDTH / 2.0, "along": rc.x, "cross": rc.y,
+				"on_runway": absf(rc.x) < RUNWAY_LENGTH / 2.0 and absf(rc.y) < RUNWAY_WIDTH / 2.0, "along": rc.x, "cross": rc.y, "gear_up": s.gear_up,
 			}
 			s.on_ground = true
 			s.y = g2

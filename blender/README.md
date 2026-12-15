@@ -9,12 +9,16 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 | `aircraft/duo_discus_t.py` | `assets/data/models/duo_discus_t.glb`（LOD0）・`duo_discus_t_lod1.glb`（LOD1） | 複座グライダー Duo Discus T の外形 |
 | `aircraft/super_dimona.py` | `super_dimona.glb`・`super_dimona_lod1.glb` | モーターグライダー Super Dimona TC100（赤い 2 本線、白いプロペラの先端だけ赤） |
 | `aircraft/extra_330.py` | `godot/data/models/extra_330.glb`・`extra_330_lod1.glb` | 曲技機 Extra 330LX 風の低翼タンデム尾輪機（Godot 専用。白地に赤い翼端・方向舵、登録記号なし）。地上の尾下がり角は AircraftVisual が付ける |
+| `aircraft/shinden.py` | `godot/data/models/shinden.glb`・`shinden_lod1.glb` | 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機、エンテ型・推進式。Godot 専用）。先尾翼・後退翼の中ほどの垂直尾翼 2 枚と小輪・6 翅プロペラ・引き込み脚。海軍機の濃緑と明灰白、日の丸と黄色の識別帯。機首の機銃は見た目だけ |
+| `aircraft/hondajet.py` | `godot/data/models/hondajet.glb`・`hondajet_lod1.glb` | HondaJet HA-420 風の小型ビジネスジェット（Godot 専用）。主翼の上のエンジン（OTWEM）・T 尾翼・ウイングレット・引き込み脚。白地に銀灰と紺の細線の架空の塗装（メーカーのロゴ・塗装と登録記号は入れない） |
 | `props/glider_trailer.py` | `glider_trailer.glb`・`_lod1` | グライダー運搬用の密閉トレーラー（ピストの横に 3 台） |
 | `props/windsock.py` | `windsock.glb`・`_lod1` | 吹き流し（風向で回り、風が弱いと垂れる） |
 | `props/pist_tent.py` | `pist_tent.glb`・`_lod1` | ピストのワンタッチテント・机・椅子・クーラーボックス・無線機 |
 | `cockpit/duo_discus_t_cockpit.py` | `godot/data/models/cockpit_duo_discus_t.glb` | Duo Discus T 前席の内装（Godot のコックピット視点用） |
 | `cockpit/super_dimona_cockpit.py` | `godot/data/models/cockpit_super_dimona.glb` | Super Dimona の両席の内装（同上） |
 | `cockpit/extra_330_cockpit.py` | `godot/data/models/cockpit_extra_330.glb` | Extra 330LX の後席（機長席）の内装。前席は空席 |
+| `cockpit/shinden_cockpit.py` | `godot/data/models/cockpit_shinden.glb` | 震電の操縦席（丸型計器・照準器の形・左の壁のスロットル・右の壁のフラップと脚のレバー） |
+| `cockpit/hondajet_cockpit.py` | `godot/data/models/cockpit_hondajet.glb` | ホンダジェットの左席（大きな画面 3 枚・操縦輪・中央のスロットル 2 本とフラップ・脚のレバー）。画面の中身は Godot が描く |
 
 小物の置き場所は `src/world/props.js` の `PLACES`（滑走路座標）。実際の位置が分かったらここを直します。
 
@@ -56,7 +60,7 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 
 - **座標**：スクリプトの中は「シム座標」（右 +x・上 +y・後ろ +z、機首は -z、単位 m）で書き、`common.sim()` で Blender に渡す。glTF は Y-up で書き出すので、three.js にはそのまま、UE5 には読み込み時の自動変換で入ります。
 - **原点**：機体は重心付近。地上では原点が地面から `gearH`（`src/sim/flight.js`）の高さ。小物は接地面の中心。
-- **動く部品**：名前つきのノードにし、原点をヒンジ上に、ローカル X（方向舵はローカル Y）をヒンジ軸に合わせる。名前は `aileron_L/R`・`elevator`・`rudder`・`airbrake_L/R`（ローカル Y にせり上がる。移動量は extras の `travel`）・`wheel_*`・`prop`（ローカル Z が回転軸）・`sock_pivot`／`sock_seg_*`（吹き流し）。
+- **動く部品**：名前つきのノードにし、原点をヒンジ上に、ローカル X（方向舵はローカル Y）をヒンジ軸に合わせる。名前は `aileron_L/R`・`elevator`・`rudder`（`rudder_L/R` のように複数でも可）・`flap_*`（ローカル X まわりにフラップの開度どおり下がる）・`gear_main_L/R`／`gear_nose`（引き込み脚の付け根。子の脚と車輪ごとローカル X まわりに回して引き込む。角度は `godot/scripts/aircraft_visual.gd` の `GEAR_SWING`）・`airbrake_L/R`（ローカル Y にせり上がる。移動量は extras の `travel`）・`wheel_*`・`prop`（ローカル Z が回転軸）・`sock_pivot`／`sock_seg_*`（吹き流し）。
 - **共通部品**：`common.py` の `canopy_fuselage`（キャノピーの縁・塗り分け・帯がメッシュの辺に一致する胴体）、`wheel`、`hinge_frame`／`place_hinged`、小物用の `run_object_script`。
 - **LOD**：LOD0（近く・コックピット用）と LOD1（遠景・画質「低」用、LOD0 の 1/5 程度）を必ず両方。LOD1 のノード名は `名前_LOD1`（UE5 の命名と同じ）。
 - **マテリアル**：Principled BSDF の基本色・粗さ・金属・クリアコート・アルファだけ（glTF の metallic-roughness と KHR_materials_clearcoat に載る範囲）。テクスチャを使うときは 2K まで。キャノピーの材質名は `canopy_glass` にする（Godot はこの名前でフレネルのガラス `godot/materials/canopy_glass.tres` に差し替える）。
@@ -74,6 +78,10 @@ python blender/cockpit/duo_discus_t_cockpit.py --out godot/data/models
 python blender/cockpit/super_dimona_cockpit.py --out godot/data/models
 python blender/aircraft/extra_330.py --out godot/data/models
 python blender/cockpit/extra_330_cockpit.py --out godot/data/models
+python blender/aircraft/shinden.py --out godot/data/models
+python blender/cockpit/shinden_cockpit.py --out godot/data/models
+python blender/aircraft/hondajet.py --out godot/data/models
+python blender/cockpit/hondajet_cockpit.py --out godot/data/models
 godot --headless --path godot --import     # 取り込み直し
 ```
 

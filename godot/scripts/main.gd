@@ -34,6 +34,7 @@ var cable_break_at := -1.0   # 索切れ訓練：この対地高度で索が切�
 var break_note_until := -1.0
 var smoke: SmokeTrail                  # 曲技機のスモーク（K キー）
 var smoke_on := false
+var prop_strike_note := -1.0          # 震電：プロペラが地面を叩いた時刻（一度だけ知らせる）
 var judge := FigureJudge.new()         # 曲技（横転・宙返り）の判定
 var g_vignette: GVignette              # 大きな荷重で視界が狭くなる（室内ビューだけ）
 var height: Callable
@@ -178,7 +179,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_props()
 	# 自機は画質「軽量」でも詳細モデル：簡略モデル（_lod1）の胴体はコックピット内装と面が重なり、室内視点で縞（Z ファイティング）になる
-	for k in ["glider", "dimona", "extra"]:
+	for k in ["glider", "dimona", "extra", "shinden", "hondajet"]:
 		models[k] = AircraftVisual.create(Cockpit.MODELS[k], 1)
 		add_child(models[k])
 		cockpits[k] = Cockpit.create(models[k], k)
@@ -518,10 +519,22 @@ func reset_flight(fly: bool) -> void:
 	track.clear()
 	_track_t = 0.0
 	touch_pos = Vector3.INF
+	var flapped := s.a.flapCL > 0.0
 	if not on_ground:
-		FlightModel.launch(s, 25.0 if mode == "approach" else s.trim)
+		# 進入：フラップのある機体はフラップ 6 割・脚を出して、失速速度の約 1.4 倍で
+		var v_app := 25.0
+		if flapped and mode == "approach":
+			s.brake = 0.6
+			brake_target = 0.6
+			v_app = sqrt(2.0 * s.a.mass * FlightModel.G / (FlightModel.RHO * s.a.S * (s.a.CLmax + 0.6 * s.a.flapCL))) * 1.4
+		FlightModel.launch(s, v_app if mode == "approach" else s.trim)
 	if s.a.power > 0.0:
-		s.engine_on = on_ground or type == "extra"   # 曲技機は空中でもエンジンをかけたまま
+		s.engine_on = on_ground or type != "dimona"   # モーターグライダー以外は空中でもエンジンをかけたまま
+		if not on_ground and type in ["shinden", "hondajet"]:
+			s.throttle = 0.35 if mode == "approach" else 0.75
+	# 引き込み脚：空中スタート（進入・場周以外）は脚を上げた状態から
+	s.gear_up = s.a.CDgear > 0.0 and not on_ground and mode not in ["approach", "pattern"]
+	prop_strike_note = -1.0
 	tow = null
 	winch = null
 	if mode == "tow":
@@ -562,6 +575,9 @@ func _physics_process(dt: float) -> void:
 	if not active or paused:
 		return
 	_update_airbrake(dt)
+	# フラップのある機体の車輪ブレーキ：接地してスロットルを絞ると自動でかかる（S キーで絞り切る）
+	if s.a.flapCL > 0.0:
+		s.wheel_brake = 1.0 if s.on_ground and s.has_flown and s.throttle < 0.12 else (1.0 if s.on_ground and Input.is_key_pressed(KEY_PERIOD) else 0.0)
 	if s.a.power > 0.0:
 		s.throttle = clampf(s.throttle + ((1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)) * dt * 0.5, 0.0, 1.0)
 		# ゲームパッドの右トリガー＝スロットル（一度引いたら以後はトリガーの位置どおり）
@@ -726,7 +742,10 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_B:
 			if (tow == null or not tow.attached) and (winch == null or not winch.attached):
 				brake_target = 0.0 if brake_target > 0.0 else 1.0
-				_flash("エアブレーキ " + ("全開" if brake_target > 0.0 else "閉"))
+				if s.a.flapCL > 0.0:
+					_flash("フラップ " + ("着陸（全開）" if brake_target > 0.0 else "上げ"))
+				else:
+					_flash("エアブレーキ " + ("全開" if brake_target > 0.0 else "閉"))
 		KEY_R:
 			_detach(false)
 		KEY_E:
@@ -752,8 +771,15 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_L:
 			pattern_on = not pattern_on
 			_flash("場周ガイド " + ("ON" if pattern_on else "OFF"))
+		KEY_U:
+			if s.a.CDgear > 0.0:
+				if s.on_ground and not s.gear_up:
+					_flash("地上では脚を上げられません")
+				else:
+					s.gear_up = not s.gear_up
+					_flash("脚 " + ("上げ" if s.gear_up else "下げ"))
 		KEY_K:
-			if s.a.aerobatic:
+			if s.type == "extra":
 				smoke_on = not smoke_on
 				_flash("スモーク " + ("ON" if smoke_on else "OFF"))
 		KEY_G:
@@ -791,6 +817,9 @@ func _evaluate() -> void:
 	var td: Dictionary = s.touchdown
 	var t := "飛行時間 %d分%d秒 / 最高高度 %d m / 飛行距離 %.1f km" % [int(s.time / 60.0), int(fmod(s.time, 60.0)), roundi(s.max_agl), s.distance / 1000.0]
 	var vs: float = -td.vs
+	if td.get("gear_up", false):
+		_finish("胴体着陸", "脚を上げたまま接地しました（U で脚を下げます）。進入では脚とフラップを確かめましょう。\n%s" % t)
+		return
 	if vs > 3.5 or absf(td.bank) > 0.35:
 		_finish("機体損傷", "接地時の沈下率 %.1f m/s、バンク %d°。速度を保ち、翼を水平にしてフレアをかけましょう。\n%s" % [vs, roundi(absf(td.bank) * 57.3), t])
 		return
@@ -842,7 +871,7 @@ func _process(dt: float) -> void:
 		if smoke == null:
 			smoke = SmokeTrail.create()
 			add_child(smoke)
-		smoke.follow(plane.to_global(Vector3(0, 0.15, 3.75)), smoke_on and s.a.aerobatic and not s.on_ground and active)
+		smoke.follow(plane.to_global(Vector3(0, 0.15, 3.75)), smoke_on and s.type == "extra" and not s.on_ground and active)
 		smoke.speed_scale = 0.0 if paused else 1.0
 		if g_vignette == null:
 			g_vignette = GVignette.new()
@@ -854,9 +883,11 @@ func _process(dt: float) -> void:
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
-		# 音の回転数：Extra は 6 気筒（点火周波数 = rpm/20）で実回転は表示の 2700/5500 倍。Rotax（rpm/30）の式に合わせて 0.736 倍
+		# 音の回転数：Extra は 6 気筒（点火周波数 = rpm/20）で実回転は表示の 2700/5500 倍。Rotax（rpm/30）の式に合わせて 0.736 倍。
+		# 震電（ハ43、18 気筒）は低く太い音にするため 1.6 倍。ジェットはエンジン音の代わりにタービンの音（SimAudio.jet）
 		var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
-		sound.update(dt, active and not paused, s.ias, s.rpm * (0.736 if s.type == "extra" else 1.0), s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
+		sound.jet = s.a.jet
+		sound.update(dt, active and not paused, s.ias, s.rpm * float({"extra": 0.736, "shinden": 1.6}.get(s.type, 1.0)), s.on_ground and Vector2(s.vx, s.vz).length() > 1.0, s.te, cam_mode == 1,
 			not s.on_ground and not hooked, s.beta, s.stall, s.brake * (0.0 if s.on_ground else 1.0), winch.tension if winch != null and winch.attached else 0.0, gs)
 		_update_camera(dt, plane)
 		if active and not paused:
@@ -1009,16 +1040,38 @@ func _update_hud() -> void:
 	if s.time < break_note_until:
 		lines.append("索切れ！ すぐ機首を下げて速度を確保 → 高度と残りの滑走路で、前方に着陸か場周か判断")
 	if s.brake > 0.01:
-		lines.append("エアブレーキ %d%%" % roundi(s.brake * 100.0))
+		lines.append(("フラップ %d%%" if s.a.flapCL > 0.0 else "エアブレーキ %d%%") % roundi(s.brake * 100.0))
+	if s.a.CDgear > 0.0:
+		lines.append("脚 " + ("上げ（U で下げ）" if s.gear_up else "下げ") + ("  車輪ブレーキ" if s.wheel_brake > 0.0 else ""))
+		if s.gear_up and not s.on_ground and s.y - terrain.height(s.x, s.z) - s.a.gearH < 150.0 and s.vy < -1.0:
+			lines.append("⚠ 脚が上がっています（U で下げる）")
+	if s.type == "shinden" and s.on_ground:
+		# 推進式で地面とプロペラの隙間が小さい：機首を上げすぎると垂直尾翼の小輪、さらにプロペラの先が地面に当たる
+		var rot := s.alpha - s.a.groundAlpha
+		if rot > 0.097:
+			lines.append("✖ プロペラが地面を叩きました（機首の上げすぎ）")
+			if prop_strike_note < 0.0:
+				prop_strike_note = s.time
+				sound.clunk(1.0)
+				_flash("プロペラが地面を叩いた！ 試作 1 号機の滑走試験でも起きたこと（1945 年 7 月）", 4.0)
+		elif rot > 0.075:
+			lines.append("⚠ 垂直尾翼の小輪が接地（機首を上げすぎ）")
 	if smoke_on and s.a.aerobatic:
 		lines.append("スモーク ON（K）")
 	if s.a.power > 0.0:
-		lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * (2700.0 / 5500.0 if s.type == "extra" else 1.0)), roundi(s.throttle * 100.0)])
+		if s.a.jet:
+			lines.append("エンジン %s  N1 %d%%  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * 100.0 / 5500.0), roundi(s.throttle * 100.0)])
+		else:
+			lines.append("エンジン %s  %d rpm  スロットル %d%%" % ["ON" if s.engine_on else "OFF", roundi(s.rpm * float(Cockpit.RPM_SCALE.get(s.type, 1.0))), roundi(s.throttle * 100.0)])
 	if winch != null and winch.attached:
 		lines.append("ウインチ曳航  張力 %.1f kN  索角 %d°" % [winch.tension / 1000.0, roundi(rad_to_deg(winch.angle))])
 	elif tow != null and tow.attached:
 		lines.append("航空機曳航  R で切り離し（対地 30 m 以上）")
 	hud.text = "\n".join(lines)
+	# 行が増えた機体（脚・フラップ・エンジン）では、下の上昇気流と場周ガイドの欄を押し下げて重ならないように
+	var bottom := hud.position.y + hud.get_minimum_size().y + 14.0
+	thermal_panel.position.y = maxf(250.0, bottom)
+	pattern_panel.position.y = thermal_panel.position.y + 120.0
 	# 上昇気流の表示（src/main.js と同じ言い回し）。曳航中は出さない
 	var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
 	thermal_panel.visible = not hooked
@@ -1063,7 +1116,8 @@ func _update_pattern(agl: float, hooked: bool) -> void:
 	pattern_panel.visible = show and hud.visible
 	if show:
 		# 進入速度の目安：機体ごとの基準 ＋ 風速の半分
-		var vt: float = float({"dimona": 100.0, "extra": 140.0}.get(s.type, 95.0)) + float(settings.wind_speed) * 3.6 * 0.5
+		# 震電は着陸フラップで失速 約 160 km/h、ホンダジェットは進入 106 kt ≒ 196 km/h（公表値）
+		var vt: float = float({"dimona": 100.0, "extra": 140.0, "shinden": 215.0, "hondajet": 196.0}.get(s.type, 95.0)) + float(settings.wind_speed) * 3.6 * 0.5
 		# RWY 18 に対する風：向かい風・追い風と横風
 		var wf := deg_to_rad(float(settings.wind_dir))   # 吹いてくる方位
 		var rel := wf - FlightModel.TAKEOFF_HEADING
@@ -1182,7 +1236,8 @@ func _build_ui() -> void:
 	grid.columns = 4   # 項目が増えたので 2 列に並べる（1366×768 のノート PC でも画面に収まるように）
 	grid.add_theme_constant_override("h_separation", 16)
 	box.add_child(grid)
-	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h・横転と宙返りができる）"})
+	_option(grid, "aircraft", "機体", {"glider": "Duo Discus T（グライダー）", "dimona": "Super Dimona（モーターグライダー）", "extra": "Extra 330LX（曲技機・最高 約 340 km/h・横転と宙返りができる）",
+		"shinden": "震電 J7W1（1945 年の試作戦闘機・推進式・計画 750 km/h）", "hondajet": "HondaJet HA-420（ビジネスジェット・巡航 約 780 km/h）"})
 	_option(grid, "mode", "発航", MODES)
 	_option(grid, "hour", "時刻", {7.5: "7 時半（朝）", 9.0: "9 時", 10.0: "10 時", 12.0: "12 時", 13.5: "13 時半", 15.0: "15 時", 16.0: "16 時", 16.3: "16 時 20 分（冬は夕焼け）"})
 	_option(grid, "wind_dir", "風向（吹いてくる方位）", {0.0: "北", 45.0: "北東", 90.0: "東", 135.0: "南東", 180.0: "南", 225.0: "南西", 270.0: "西", 315.0: "北西"})

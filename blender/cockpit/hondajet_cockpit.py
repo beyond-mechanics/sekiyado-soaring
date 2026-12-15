@@ -1,0 +1,190 @@
+"""HondaJet HA-420 の操縦席（左席＝機長席）の内装（コックピット視点用）を Blender で組み立て、glTF に書き出す。
+
+  python blender/cockpit/hondajet_cockpit.py --out godot/data/models [--blend out.blend]
+
+機体の外形（blender/aircraft/hondajet.py）の胴体断面・風防の形を使い、大きな画面 3 枚の計器盤（グラスコックピット）・
+グレアシールドの自動操縦パネル・左右の操縦輪・中央のペデスタル（スロットル 2 本・フラップ）・脚のレバー・ペダル・
+革の座席・自分の脚と胴とハーネス・副操縦士の脚を作る。画面の中身は Godot（godot/scripts/cockpit_screens.gd）が
+scr_pfd / scr_mfd / scr_pfd2 の位置に描く。
+
+配置は一般的な小型ジェットの操縦席の写真からの近似（架空の構成）。メーカーのロゴは入れていません。
+"""
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.insert(0, os.path.join(HERE, '..', 'aircraft'))
+sys.path.insert(0, HERE)
+import common as C  # noqa: E402
+import parts as P  # noqa: E402
+import hondajet as HJ  # noqa: E402
+
+V = Vector
+
+COLORS = {
+    'shell': ((0.30, 0.30, 0.29), 0.7),          # 内張り（明るい灰）
+    'floor': ((0.05, 0.05, 0.055), 0.9),
+    'gel': ((0.30, 0.30, 0.29), 0.6),
+    'frame': ((0.04, 0.04, 0.045), 0.5),
+    'panel': ((0.025, 0.026, 0.03), 0.6),
+    'hood': ((0.015, 0.015, 0.017), 0.9),
+    'bezel': ((0.010, 0.010, 0.011), 0.35),
+    'screw': ((0.55, 0.56, 0.57), 0.35, 1.0),
+    'metal': ((0.60, 0.61, 0.62), 0.3, 1.0),
+    'grip': ((0.03, 0.03, 0.033), 0.5),
+    'black': ((0.01, 0.01, 0.011), 0.5),
+    'rubber': ((0.012, 0.012, 0.013), 0.85),
+    'red': ((0.55, 0.03, 0.02), 0.4),
+    'blue': ((0.03, 0.12, 0.55), 0.4),
+    'green': ((0.04, 0.35, 0.06), 0.4),
+    'yellow': ((0.80, 0.55, 0.02), 0.4),
+    'white': ((0.75, 0.75, 0.72), 0.4),
+    'console': ((0.05, 0.05, 0.055), 0.6),
+    'seat': ((0.45, 0.38, 0.30), 0.55),          # 革の座席（明るい茶）
+    'pedal': ((0.08, 0.08, 0.085), 0.5, 0.6),
+    'strap': ((0.05, 0.05, 0.06), 0.85),
+    'suit': ((0.045, 0.06, 0.10), 0.9),          # 紺のシャツ
+    'suit2': ((0.20, 0.20, 0.18), 0.9),
+    'shoe': ((0.03, 0.03, 0.03), 0.6),
+    'placard': ((0.75, 0.75, 0.70), 0.5),
+    'glass': ((0.02, 0.02, 0.025), 0.05),
+}
+
+EYE = V((-0.34, 0.30, -2.82))
+PANEL_ORIGIN = V((0, 0.03, -3.40))
+PANEL_TILT = math.radians(14)
+
+
+def section(z):
+    rx, yt, yb = HJ.fuse_at(z)
+    yc = yb + 0.52 * (yt - yb)
+    return rx, yc, yt - yc, yc - yb, 2.15, 2.3
+
+
+def yoke(name, pivot, M):
+    """操縦輪（ヨーク）：計器盤の下から手前へ出た軸と、左右に角の付いた輪。cockpit.gd は stick と同じに動かす
+    （ピッチはローカル X、ロールはローカル Z まわり）。"""
+    root = P.empty(name, pivot)
+    hub = V(pivot) + V((0, 0.04, 0.22))
+    col = C.tube(name + '_column', [V(pivot), hub], 0.018, 12, M['metal'])
+    P.link(col, root)
+    out = [root, col]
+    bar = C.box(name + '_bar', 0.30, 0.035, 0.03, M['grip'], bevel=0.008)
+    P.place(bar, hub)
+    P.link(bar, root)
+    out.append(bar)
+    for side in (-1, 1):
+        h = C.tube(f'{name}_horn_{"R" if side > 0 else "L"}', [hub + V((side * 0.14, 0, 0)), hub + V((side * 0.16, 0.10, 0.01)), hub + V((side * 0.15, 0.14, 0.015))], 0.016, 10, M['grip'])
+        P.link(h, root)
+        out.append(h)
+    badge = C.cylinder(name + '_badge', 0.03, 0.012, 20, M['console'], axis='z')
+    P.place(badge, hub + V((0, 0.0, 0.02)))
+    P.link(badge, root)
+    out.append(badge)
+    gr = P.empty('grip_R' if name == 'stick' else 'grip_' + name, hub + V((0.15, 0.08, 0.01)))
+    P.link(gr, root)
+    out.append(gr)
+    return out
+
+
+def build():
+    M = P.materials(COLORS)
+    objs = []
+    o, _ = P.shell_rim_frame(HJ, M, (-3.95, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.05, bulkhead_top=0.16)
+    objs += o
+    F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
+    rot = F.rot()
+
+    # ---- 計器盤：大きな画面 3 枚（左右に主飛行表示、真ん中に地図と多機能）、下に予備の計器
+    plate, _ = P.panel_plate('panel_plate', F, section, -0.20, 0.13, M['panel'], margin=0.02, top_round=0.08)
+    objs.append(plate)
+    objs += P.glareshield('glareshield', F, section, 0.13, -4.05, M['hood'], overhang=0.08, rise=0.02, drop_front=0.15)
+    for nm, u in (('pfd', -0.40), ('mfd', 0.0), ('pfd2', 0.40)):
+        objs += P.bezel_rect(f'bezel_{nm}', F, u, -0.035, 0.31, 0.20, M, depth=0.012, lip=0.008)
+        objs.append(P.empty(f'scr_{nm}_290x185', F.p(u, -0.035, 0.013), rot=rot))
+    objs += P.bezel_round('bezel_asi', F, -0.20, -0.165, 0.057 * 0.9, M)
+    objs.append(P.empty('inst_asi_57', F.p(-0.20, -0.165, 0.001), rot=rot))
+    objs += P.bezel_round('bezel_alt', F, 0.20, -0.165, 0.057 * 0.9, M)
+    objs.append(P.empty('inst_alt_57', F.p(0.20, -0.165, 0.001), rot=rot))
+    for k in range(8):
+        objs += P.toggle(f'switch_{k}', F, -0.10 + k * 0.028, -0.165, M, up=k % 3 != 1)
+    # 脚のレバー（車輪の形の握り）は計器盤の右寄り
+    objs += P.lever('gear_lever', F.p(0.60, -0.12, 0.01), V((0, 0.2, 1)), 0.06, M, M['white'], handle='ball', ball_r=0.016)
+    # グレアシールドの自動操縦の操作パネル
+    ap = C.box('autopilot_panel', 0.46, 0.04, 0.05, M['console'], bevel=0.005)
+    P.place(ap, F.p(0.0, 0.135, 0.02))
+    objs.append(ap)
+    for k in range(10):
+        objs += P.knob(f'ap_btn_{k}', F, -0.20 + k * 0.045, 0.135, 0.008, 0.005, M['black'], cap=M['white'])
+
+    # ---- 中央のペデスタル：スロットル 2 本（throttle）・フラップ（brake_lever）・タッチパネル
+    ped = C.box('pedestal', 0.24, 0.30, 0.55, M['console'], bevel=0.01)
+    P.place(ped, V((0.0, -0.32, -3.05)))
+    objs.append(ped)
+    th = P.lever('throttle', V((-0.03, -0.17, -3.02)), V((0, 1, 0.35)), 0.11, M, M['black'], handle='grip',
+                 slot=(V((-0.03, -0.172, -3.02)), (0.03, 0.01, 0.14)))
+    objs += th
+    rod2 = C.tube('throttle_rod_2', [V((0.03, -0.17, -3.02)), V((0.03, -0.17, -3.02)) + V((0, 1, 0.35)).normalized() * 0.11], 0.0055, 8, M['metal'])
+    P.link(rod2, th[0])
+    h2 = C.tube('throttle_handle_2', [V((0.03, -0.17, -3.02)) + V((0, 1, 0.35)).normalized() * 0.10, V((0.03, -0.17, -3.02)) + V((0, 1, 0.35)).normalized() * 0.17], 0.014, 12, M['black'])
+    bpy.context.scene.collection.objects.link(h2)
+    P.link(h2, th[0])
+    objs += [rod2, h2]
+    objs += P.lever('brake_lever', V((0.09, -0.17, -3.00)), V((0, 1, 0.2)), 0.07, M, M['white'], handle='T',
+                    slot=(V((0.09, -0.172, -3.00)), (0.02, 0.01, 0.12)))
+    objs += P.lever('trim_lever', V((-0.09, -0.17, -2.90)), V((0, 1, 0.0)), 0.03, M, M['black'], handle='ball', ball_r=0.012)
+
+    # ---- 操縦輪とペダル（左右の席）、座席
+    pedals = []
+    for seat, sx in (('', -0.34), ('_2', 0.34)):
+        objs += yoke('stick' + seat, V((sx, -0.08, -3.38)), M)
+        for i, side in enumerate((-1, 1)):
+            pp = P.pedal(f'pedal_{"LR"[i]}{seat}', V((sx + side * 0.11, -0.62, -3.75)), M)
+            objs += pp
+            if seat == '':
+                pedals.append(pp[0])
+        seat_pan = C.box('seat_pan' + seat, 0.48, 0.10, 0.50, M['seat'], bevel=0.04)
+        P.place(seat_pan, V((sx, -0.42, -2.62)))
+        back = C.box('seat_back' + seat, 0.50, 0.75, 0.10, M['seat'], bevel=0.04)
+        back.rotation_euler = (0.22, 0, 0)
+        P.place(back, V((sx, -0.02, -2.32)), back.rotation_euler.to_matrix().to_4x4())
+        head = C.box('seat_head' + seat, 0.28, 0.20, 0.10, M['seat'], bevel=0.04)
+        P.place(head, V((sx, 0.45, -2.22)))
+        objs += [seat_pan, back, head]
+
+    # ---- 自分（左席）の体と、副操縦士（右席）の脚
+    objs += P.legs('self', V((-0.34, -0.34, -2.72)), 0.13, V((-0.34, -0.20, -3.22)), V((-0.34, -0.58, -3.66)), M, pedal_parents=pedals)
+    objs += P.torso('self_torso', V((-0.34, 0.02, -2.70)), (0.19, 0.27, 0.13), M)
+    objs += P.harness('harness', V((-0.34, -0.12, -2.84)), [V((-0.56, -0.32, -2.64)), V((-0.12, -0.32, -2.64))],
+                      [V((-0.44, 0.28, -2.66)), V((-0.24, 0.28, -2.66))], M)
+    M2 = dict(M, suit=M['suit2'])
+    objs += P.legs('copilot', V((0.34, -0.34, -2.72)), 0.13, V((0.34, -0.20, -3.22)), V((0.34, -0.58, -3.66)), M2)
+    objs.append(P.empty('shoulder_R', V((EYE.x + 0.17, EYE.y - 0.24, EYE.z + 0.06))))
+    objs.append(P.empty('eye', EYE))
+    return objs
+
+
+def main(argv):
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', default='godot/data/models')
+    ap.add_argument('--blend', default=None)
+    a = ap.parse_args(argv)
+    C.reset_scene()
+    objs = build()
+    os.makedirs(a.out, exist_ok=True)
+    P.finish('cockpit_hondajet', objs, os.path.join(a.out, 'cockpit_hondajet.glb'), 'blender/cockpit/hondajet_cockpit.py')
+    if a.blend:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.blend))
+
+
+if __name__ == '__main__':
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+    main(argv)
+    sys.stdout.flush()
+    os._exit(0)

@@ -480,7 +480,7 @@ def canopy_rim(name, edge_pts_right, M, inset=0.012):
 
 
 # ---------------- 胴体から作る内壁・縁・キャノピー枠 ----------------
-def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floor_y=0.0, bulkhead_z=None):
+def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floor_y=0.0, bulkhead_z=None, bulkhead_top=None):
     """機体スクリプト（mod）の胴体の形から、内壁（キャノピーの開口つき）・操縦席の縁・キャノピー枠の内側の帯を作る。"""
     fuse = mod.build_fuselage(mod.materials(), 8, 22, 70)
     bpy.context.scene.collection.objects.link(fuse)
@@ -514,9 +514,14 @@ def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floo
         ring = []
         for k in range(48):
             q = mod.fuse_point(bulkhead_z, k / 48 * 2 * math.pi)
-            ring.append(V((q.x * shell_scale, yc + (q.y - yc) * shell_scale, bulkhead_z)))
+            yy = yc + (q.y - yc) * shell_scale
+            if bulkhead_top is not None:
+                yy = min(yy, bulkhead_top)     # 上は切り落とす（風防越しに機首の外が見えるように）
+            ring.append(V((q.x * shell_scale, yy, bulkhead_z)))
         bh = mesh_from('bulkhead', ring, [list(range(len(ring)))], M.get('floor', M['shell']))
         objs.append(bh)
+    if not edge:
+        return objs, edge          # ふくらんだキャノピーの無い機体（胴体の面が窓：ホンダジェット）は縁も枠も無し
     objs += canopy_rim('cockpit_rim', edge, M)
     for side in (1, -1):
         rows = [[sim(side * a.x, a.y, a.z), sim(side * b.x, b.y, b.z)] for a, b in band_r]

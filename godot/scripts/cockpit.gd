@@ -8,10 +8,17 @@
 class_name Cockpit
 extends Node3D
 
-const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona", "extra": "extra_330"}
-const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42), "extra": Vector3(0, 0.50, -0.98)}
+const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona", "extra": "extra_330", "shinden": "shinden", "hondajet": "hondajet"}
+const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42), "extra": Vector3(0, 0.50, -0.98),
+	"shinden": Vector3(0, 0.75, -1.55), "hondajet": Vector3(0, 0.80, -3.6)}
+# 表示する回転数への換算（飛行コアの rpm は 1800〜5500 の共通の目盛り）：Extra はプロペラ 2700 rpm、震電はハ43 の 2900 rpm、
+# ホンダジェットはファン回転数 N1 [%]
+const RPM_SCALE := {"extra": 2700.0 / 5500.0, "shinden": 2900.0 / 5500.0, "hondajet": 100.0 / 5500.0}
+const BIG_SCREENS := ["pfd", "pfd2", "mfd"]   # 大きな画面は 1 mm あたりの画素を減らしてテクスチャに収める
 # 室内ビューで隠す外形 glb の部品（この内装に同じものがあるもの）
-const HIDE := {"glider": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"], "dimona": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"], "extra": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"]}
+const HIDE := {"glider": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"], "dimona": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"], "extra": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"],
+	"shinden": ["interior_shell", "pilot_1_seat", "pilot_1_seatback"],
+	"hondajet": ["interior_shell", "pilot_1_seat", "pilot_1_seatback", "pilot_2_seat", "pilot_2_seatback"]}
 const PX_PER_MM := 4.0
 const FACE_SCALE := 0.9          # 呼び径に対する文字盤の直径
 
@@ -318,7 +325,7 @@ func _build_screens() -> void:
 	var y := 0.0
 	var row_h := 0.0
 	for it in items:
-		var px: Vector2 = it[2] * PX_PER_MM
+		var px: Vector2 = it[2] * (2.5 if it[1] in BIG_SCREENS else PX_PER_MM)
 		if x + px.x > 1024.0:
 			x = 0.0
 			y += row_h
@@ -397,7 +404,7 @@ func _build_yaw_string() -> void:
 	yaw = Node3D.new()
 	yaw.position = YAW_STRING[type]
 	add_child(yaw)
-	yaw.visible = type != "extra"   # 曲技機にはヨーストリングを付けない（滑り計の玉を見る）
+	yaw.visible = type in ["glider", "dimona"]   # グライダーとモーターグライダーだけ（ほかは滑り計の玉を見る）
 	var red := StandardMaterial3D.new()
 	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	red.albedo_color = Color8(0xd8, 0x34, 0x2a)
@@ -444,6 +451,8 @@ func animate(s: FlightModel.State, dt: float, alt: float) -> void:
 		nodes.trim_lever.rotation.x = clampf((s.trim - s.a.trim) * 0.03, -0.4, 0.4)
 	if nodes.has("throttle"):
 		nodes.throttle.rotation.x = -s.throttle * 0.8 + 0.4
+	if nodes.has("gear_lever"):
+		nodes.gear_lever.rotation.x = (0.5 if s.gear_up else -0.3)
 	# 右腕：肩からグリップへ
 	if nodes.has("grip_R") and nodes.has("shoulder_R"):
 		var grip := to_local((nodes.grip_R as Node3D).global_position)
@@ -494,7 +503,7 @@ func _update_dials(s: FlightModel.State, dt: float, alt: float) -> void:
 			"vario":
 				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("vario", _lag("vario", s.te, 0.6, dt)))
 			"rpm":
-				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("rpm", _lag("rpm", s.rpm * (2700.0 / 5500.0 if type == "extra" else 1.0), 0.2, dt), type))
+				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("rpm", _lag("rpm", s.rpm * float(RPM_SCALE.get(type, 1.0)), 0.2, dt), type))
 			"map":
 				var mp := lerpf(12.0, 28.0, s.throttle) if s.engine_on else 29.9 - s.y * 0.0011
 				n[0].rotation.z = -deg_to_rad(InstrumentFaces.angle("map", _lag("map", mp, 0.3, dt)))

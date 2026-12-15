@@ -142,3 +142,142 @@ func _scr_engine(r: Rect2) -> void:
 	var h := r.size.y
 	_t(r.position + Vector2(h * 0.3, h * 0.45), "ENG IN", int(h * 0.30), INK_LCD, mono)
 	_t(r.position + Vector2(h * 0.3, h * 0.80), "0 rpm  FUEL 13 L", int(h * 0.22), INK_LCD, mono)
+
+
+# ---------------- ホンダジェットのグラスコックピット（主飛行表示 2 枚と多機能表示） ----------------
+# 主飛行表示：真ん中に姿勢（空と地面、ピッチの目盛り、傾きの目盛り）、左に速度の帯（kt）、右に高度の帯（ft）と昇降計、
+# 下に方位。実機の画面の複製ではなく、一般的な主飛行表示の並びにならった絵。
+func _scr_pfd(r: Rect2) -> void:
+	draw_rect(r, Color("#05070a"))
+	var w := r.size.x
+	var h := r.size.y
+	var att := Rect2(r.position + Vector2(w * 0.18, h * 0.06), Vector2(w * 0.60, h * 0.70))
+	var c := att.get_center()
+	var px_deg := att.size.y / 40.0          # 1° あたりの画素（上下 ±20°）
+	var pitch := rad_to_deg(s.pitch)
+	var bank := s.bank
+	# 空と地面（傾きで回し、ピッチでずらす）。ほかの画面にはみ出さないよう姿勢の枠で切り抜く
+	var xf := Transform2D(-bank, c)
+	var off := pitch * px_deg
+	var big := maxf(w, h) * 1.5
+	var box := PackedVector2Array([att.position, Vector2(att.end.x, att.position.y), att.end, Vector2(att.position.x, att.end.y)])
+	for half_i in 2:
+		var y0 := -big + off if half_i == 0 else off
+		var quad := xf * PackedVector2Array([Vector2(-big, y0), Vector2(big, y0), Vector2(big, y0 + big), Vector2(-big, y0 + big)])
+		for poly in Geometry2D.intersect_polygons(quad, box):
+			draw_colored_polygon(poly, Color("#2a6fd0") if half_i == 0 else Color("#7a4e22"))
+	var lines := [[Vector2(-big, off), Vector2(big, off), ""]]
+	for k in range(-30, 31, 5):
+		if k == 0:
+			continue
+		var y := off - k * px_deg
+		var half := (att.size.x * (0.16 if k % 10 == 0 else 0.08))
+		lines.append([Vector2(-half, y), Vector2(half, y), str(absi(k)) if k % 10 == 0 else ""])
+	for ln in lines:
+		var seg := Geometry2D.clip_polyline_with_polygon(PackedVector2Array([xf * ln[0], xf * ln[1]]), box)
+		for sg in seg:
+			draw_polyline(sg, Color.WHITE, 2.0)
+		var lp: Vector2 = xf * (ln[1] + Vector2(6, 7))
+		if ln[2] != "" and att.grow(-14).has_point(lp):
+			draw_set_transform(lp, -bank)
+			_t(Vector2.ZERO, ln[2], 18, Color.WHITE, mono)
+			draw_set_transform(Vector2.ZERO)
+	# 傾きの目盛り（上の弧）と機体の印
+	var R := att.size.y * 0.42
+	for a in [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]:
+		var d := Vector2(sin(deg_to_rad(a)), -cos(deg_to_rad(a)))
+		draw_line(c + d * R, c + d * (R + (14 if absi(a) % 30 == 0 else 8)), Color.WHITE, 2.0)
+	var bd := Vector2(sin(-bank), -cos(-bank))
+	var bn := Vector2(-bd.y, bd.x)
+	draw_colored_polygon(PackedVector2Array([c + bd * (R - 2), c + bd * (R - 16) + bn * 8, c + bd * (R - 16) - bn * 8]), Color.WHITE)
+	var yel := Color("#ffd23a")
+	draw_line(c + Vector2(-att.size.x * 0.30, 0), c + Vector2(-att.size.x * 0.10, 0), yel, 6.0)
+	draw_line(c + Vector2(att.size.x * 0.10, 0), c + Vector2(att.size.x * 0.30, 0), yel, 6.0)
+	draw_colored_polygon(PackedVector2Array([c, c + Vector2(-26, 14), c + Vector2(26, 14)]), yel)
+	# 速度の帯（kt）
+	var kt := s.ias * 1.94384
+	var tape := Rect2(Vector2(r.position.x + w * 0.03, att.position.y), Vector2(w * 0.13, att.size.y))
+	_tape(tape, kt, 10.0, 3.0, 20, true)
+	# 高度の帯（ft）と昇降計
+	var ft := alt * 3.28084
+	var tape2 := Rect2(Vector2(att.end.x + w * 0.02, att.position.y), Vector2(w * 0.14, att.size.y))
+	_tape(tape2, ft, 100.0, 0.30, 500, false)
+	var vs_fpm := s.vy * 196.85
+	var vx := tape2.end.x + w * 0.012
+	draw_rect(Rect2(Vector2(vx, att.position.y), Vector2(w * 0.035, att.size.y)), Color("#1a1d22"))
+	var vy0 := att.get_center().y - clampf(vs_fpm / 2000.0, -1.0, 1.0) * att.size.y * 0.45
+	draw_line(Vector2(vx, att.get_center().y), Vector2(vx + w * 0.035, vy0), Color("#5cff7a"), 3.0)
+	_t(Vector2(vx - 4, att.end.y + h * 0.06), "%+d" % roundi(vs_fpm / 10.0) + "0", 18, Color("#5cff7a"), mono)
+	# 方位（下）とフラップ・脚の表示
+	var hdg := wrapf(rad_to_deg(s.heading), 0.0, 360.0)
+	var hy := r.end.y - h * 0.08
+	_t(Vector2(c.x, hy), "%03d°" % roundi(hdg), 28, Color.WHITE, mono, true)
+	for k in range(-30, 31, 10):
+		var hv := roundi(hdg / 10.0) * 10 + k
+		var x := c.x + (hv - hdg) * att.size.x / 80.0
+		if x > att.position.x and x < att.end.x and absf(x - c.x) > 50.0:
+			_t(Vector2(x, hy), str(int(wrapf(hv, 0, 360)) / 10), 18, Color("#c8ccd0"), mono, true)
+	_t(r.position + Vector2(w * 0.03, h * 0.97), "GEAR " + ("UP" if s.gear_up else "DN"), 18, Color("#c8ccd0") if s.gear_up else GREEN, mono)
+	_t(r.position + Vector2(w * 0.80, h * 0.97), "FLAP %d" % roundi(s.brake * 50.0), 18, Color("#c8ccd0"), mono)
+
+
+func _scr_pfd2(r: Rect2) -> void:
+	_scr_pfd(r)
+
+
+# 速度・高度の帯：value を真ん中に、step ごとの目盛り（数字は label ごと）
+func _tape(t: Rect2, value: float, step: float, px_per_unit: float, label: int, left: bool) -> void:
+	draw_rect(t, Color("#1a1d22"))
+	var cy := t.get_center().y
+	var v0 := floorf((value - t.size.y / 2.0 / px_per_unit) / step) * step
+	var v := v0
+	while v <= value + t.size.y / 2.0 / px_per_unit:
+		var y := cy - (v - value) * px_per_unit
+		if y > t.position.y and y < t.end.y and v >= 0.0:
+			var x0 := t.end.x if left else t.position.x
+			var dx := -12.0 if left else 12.0
+			draw_line(Vector2(x0, y), Vector2(x0 + dx, y), Color.WHITE, 2.0)
+			if int(roundf(v)) % label == 0:
+				_t(Vector2(t.position.x + (6 if left else 18), y + 7), str(int(roundf(v))), 18, Color.WHITE, mono)
+		v += step
+	var box := Rect2(Vector2(t.position.x - 2, cy - 18), Vector2(t.size.x + 4, 36))
+	draw_rect(box, Color.BLACK)
+	draw_rect(box, Color.WHITE, false, 2.0)
+	_t(Vector2(box.position.x + 6, cy + 10), str(roundi(value)), 26, Color.WHITE, mono)
+
+
+# 多機能表示：上にエンジン 2 基の N1（ファン回転数 %）と燃料、下に滑空場への方位と距離（北が上の簡単な地図）
+func _scr_mfd(r: Rect2) -> void:
+	draw_rect(r, Color("#05070a"))
+	var w := r.size.x
+	var h := r.size.y
+	var n1 := s.rpm * 100.0 / 5500.0
+	for k in 2:
+		var c := r.position + Vector2(w * (0.13 + 0.20 * k), h * 0.22)
+		var R := h * 0.13
+		draw_arc(c, R, deg_to_rad(150), deg_to_rad(390), 32, Color("#3a3f45"), 6.0)
+		var a := deg_to_rad(150 + 240.0 * clampf(n1 / 105.0, 0.0, 1.0))
+		draw_arc(c, R, deg_to_rad(150), a, 32, Color.WHITE if s.engine_on else Color("#555"), 6.0)
+		draw_line(c, c + Vector2(cos(a), sin(a)) * R, Color.WHITE, 3.0)
+		_t(c + Vector2(0, R * 0.9), "%.1f" % n1, 22, GREEN if s.engine_on else Color("#888"), mono, true)
+		_t(c + Vector2(0, -R * 1.15), "N1 " + ("L" if k == 0 else "R"), 16, Color("#9aa4ad"), font, true)
+	_t(r.position + Vector2(w * 0.55, h * 0.12), "FUEL  1320 LB", 20, Color("#c8ccd0"), mono)
+	_t(r.position + Vector2(w * 0.55, h * 0.22), "TAS  %d KT" % roundi(s.airspeed * 1.94384), 20, Color("#c8ccd0"), mono)
+	_t(r.position + Vector2(w * 0.55, h * 0.32), "GS   %d KT" % roundi(Vector2(s.vx, s.vz).length() * 1.94384), 20, Color("#c8ccd0"), mono)
+	# 地図：自機を真ん中に北が上、滑空場（原点）と滑走路の向き
+	var mc := r.position + Vector2(w * 0.5, h * 0.70)
+	var mr := h * 0.26
+	draw_arc(mc, mr, 0, TAU, 48, Color("#30363c"), 2.0)
+	draw_arc(mc, mr * 0.5, 0, TAU, 48, Color("#22272c"), 1.0)
+	var range_m := 20000.0
+	var d := Vector2(-s.x, -s.z)
+	var dist := d.length()
+	var p := mc + d / range_m * mr if dist < range_m else mc + d.normalized() * mr
+	var rd := Vector2(sin(FlightModel.RUNWAY_HEADING), -cos(FlightModel.RUNWAY_HEADING)) * 6.0
+	draw_line(p - rd, p + rd, Color("#e8e8e8"), 4.0)
+	_t(p + Vector2(8, -6), "SEKIYADO", 14, Color("#9fe0a8"), font)
+	draw_set_transform(mc, s.heading)
+	draw_colored_polygon(PackedVector2Array([Vector2(0, -12), Vector2(8, 8), Vector2(0, 3), Vector2(-8, 8)]), Color.WHITE)
+	draw_set_transform(Vector2.ZERO)
+	_t(r.position + Vector2(w * 0.05, h * 0.96), "%.1f NM  %03d°" % [dist / 1852.0, roundi(wrapf(rad_to_deg(atan2(d.x, -d.y)), 0.0, 360.0))], 18, Color("#9fe0a8"), mono)
+	_t(r.position + Vector2(w * 0.80, h * 0.96), "20 KM", 14, Color("#6a737b"), font)
