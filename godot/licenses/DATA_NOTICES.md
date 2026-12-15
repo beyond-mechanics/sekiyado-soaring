@@ -11,7 +11,7 @@
 - **ESA WorldCover 10 m 2021 v200**（CC BY 4.0、AWS Open Data）：遠景（約300km四方）の土地被覆（森・畑・市街地・水面など）に使用。
   © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
   https://esa-worldcover.org/ 　縮小・分類ごとの色付けを加えて使用（scripts/build-far-landcover.mjs）。
-- **OpenStreetMap**（© OpenStreetMap contributors、ODbL 1.0）：建物の輪郭・道路・川と池・樹林・送電線と鉄塔・橋の位置に使用。https://www.openstreetmap.org/copyright
+- **OpenStreetMap**（© OpenStreetMap contributors、ODbL 1.0）：建物の輪郭・道路・川と池・樹林・送電線と鉄塔・橋の位置に使用。関東一円の高い建物・駅舎の輪郭と高さ（`data/kanto/skyline.bin`、Overpass API で取得し加工）にも使用。https://www.openstreetmap.org/copyright
   Godot 版の景観（godot/data/scenery）は、この OSM データから Electron 版と同じ生成コードで作った派生物です。
 - **3D都市モデル（Project PLATEAU）**（国土交通省、PLATEAU サイトポリシーに基づき CC BY 4.0 互換）：幸手市（2024 年度）・杉戸町（2023 年度）の建築物モデル（LOD1）の輪郭と実測の高さを加工して使用（scripts/fetch-plateau.py → assets/data/plateau.json）。
   「3D都市モデル（Project PLATEAU）」（国土交通省）を加工して作成。https://www.mlit.go.jp/plateau/
