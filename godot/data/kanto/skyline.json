@@ -1,9 +1,9 @@
 {
- "count": 94154,
- "buildings": 92684,
- "stations": 1462,
+ "count": 94204,
+ "buildings": 92735,
+ "stations": 1461,
  "towers": 8,
- "over_100m": 694,
+ "over_100m": 711,
  "max_height": 325.2,
  "core": [
   "都区部",
@@ -16,6 +16,6 @@
   "つくば",
   "立川・八王子"
  ],
- "fetched": "2026-12-13",
+ "fetched": "2026-12-15",
  "source": "© OpenStreetMap contributors (ODbL 1.0) — Geofabrik の関東の抽出を加工"
 }
