@@ -1,0 +1,21 @@
+{
+ "count": 94154,
+ "buildings": 92684,
+ "stations": 1462,
+ "towers": 8,
+ "over_100m": 694,
+ "max_height": 325.2,
+ "core": [
+  "都区部",
+  "さいたま（大宮・浦和）",
+  "横浜・川崎",
+  "千葉",
+  "柏・松戸",
+  "春日部・越谷",
+  "古河",
+  "つくば",
+  "立川・八王子"
+ ],
+ "fetched": "2026-12-13",
+ "source": "© OpenStreetMap contributors (ODbL 1.0) — Geofabrik の関東の抽出を加工"
+}
