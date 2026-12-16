@@ -9,6 +9,8 @@ const S := 1024
 
 var material := ShaderMaterial.new()
 static var _noise: NoiseTexture3D
+static var _big: NoiseTexture3D
+static var _detail: NoiseTexture3D
 
 
 func _init() -> void:
@@ -22,23 +24,33 @@ func _init() -> void:
 	ignore_occlusion_culling = true
 	visible = false
 	if _noise == null:
-		# 3D ノイズ：反転した細胞ノイズ（Worley）を重ねたもの。64³ で繰り返し可能
-		var fn := FastNoiseLite.new()
-		fn.noise_type = FastNoiseLite.TYPE_CELLULAR
-		fn.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
-		fn.fractal_type = FastNoiseLite.FRACTAL_FBM
-		fn.fractal_octaves = 3
-		fn.frequency = 4.0 / 64.0
-		fn.seed = 11
-		_noise = NoiseTexture3D.new()
-		_noise.width = 64
-		_noise.height = 64
-		_noise.depth = 64
-		_noise.seamless = true
-		_noise.invert = true
-		_noise.normalize = true
-		_noise.noise = fn
+		# 3D ノイズ 3 種（どれも繰り返し可能）：大きなうねり（Perlin）、もくもく（逆 Worley）、縁の細かいこぶ（逆 Worley）
+		_big = _make_noise(64, FastNoiseLite.TYPE_PERLIN, 3, 3.0, 21, false)
+		_noise = _make_noise(128, FastNoiseLite.TYPE_CELLULAR, 3, 5.0, 11, true)
+		_detail = _make_noise(64, FastNoiseLite.TYPE_CELLULAR, 2, 4.0, 5, true)
+	material.set_shader_parameter("big3", _big)
+	material.set_shader_parameter("detail3", _detail)
 	material.set_shader_parameter("noise3", _noise)
+
+
+static func _make_noise(n: int, type: int, octaves: int, cells: float, sd: int, inv: bool) -> NoiseTexture3D:
+	var fn := FastNoiseLite.new()
+	fn.noise_type = type
+	if type == FastNoiseLite.TYPE_CELLULAR:
+		fn.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	fn.fractal_type = FastNoiseLite.FRACTAL_FBM
+	fn.fractal_octaves = octaves
+	fn.frequency = cells / float(n)
+	fn.seed = sd
+	var t := NoiseTexture3D.new()
+	t.width = n
+	t.height = n
+	t.depth = n
+	t.seamless = true
+	t.invert = inv
+	t.normalize = true
+	t.noise = fn
+	return t
 
 
 func build(clouds: Clouds, atmo: Atmo, height: Callable) -> void:
@@ -56,26 +68,40 @@ func build(clouds: Clouds, atmo: Atmo, height: Callable) -> void:
 	for c in clouds.centers:
 		if c.size < 20.0:
 			continue
-		var R: float = c.size * 0.95
-		var cx: float = (c.x + WEATHER_HALF) / mpp
-		var cz: float = (c.z + WEATHER_HALF) / mpp
-		var rp := R / mpp + 2.0
-		var H: float = c.tall + c.size * 0.45
+		var R0: float = c.size * 0.95
+		var H0: float = c.tall + c.size * 0.45
 		var B: float = height.call(c.x, c.z) + atmo.cloud_base
 		var th := 1.0 if c.t != null else 0.0
 		lo = minf(lo, B)
-		hi = maxf(hi, B + H)
-		for j in range(maxi(0, floori(cz - rp)), mini(S - 1, ceili(cz + rp)) + 1):
-			for i in range(maxi(0, floori(cx - rp)), mini(S - 1, ceili(cx + rp)) + 1):
-				var q := (pow(i + 0.5 - cx, 2.0) + pow(j + 0.5 - cz, 2.0)) * mpp * mpp / (R * R)
-				if q >= 1.6:
-					continue
-				var k := j * S + i
-				var f := exp(-q * 1.6)
-				cov[k] = maxf(cov[k], f * (0.95 + 0.1 * th))
-				top[k] += H * f
-				base[k] += B * f
-				wsum[k] += f
+		hi = maxf(hi, B + H0)
+		# 1 つの雲を、真ん中の高い塔と周りの低いこぶ 3〜5 個に分ける（形が丸い山 1 つにならないように）
+		var rs := absi(int(c.x * 7.13 + c.z * 3.71)) % 2147483646 + 1
+		var lumps := [[0.0, 0.0, R0 * 0.85, H0]]
+		var nl := 3 + rs % 3
+		var a0 := float(rs % 628) / 100.0
+		for li in nl:
+			rs = (rs * 16807) % 2147483647
+			var u := float(rs) / 2147483647.0
+			var ang := a0 + TAU * (li + 0.3 * u) / nl
+			var off := R0 * (0.38 + 0.3 * u)
+			lumps.append([cos(ang) * off, sin(ang) * off, R0 * (0.42 + 0.2 * u), H0 * (0.45 + 0.4 * u)])
+		for L in lumps:
+			var R: float = L[2]
+			var H: float = L[3]
+			var cx: float = (c.x + L[0] + WEATHER_HALF) / mpp
+			var cz: float = (c.z + L[1] + WEATHER_HALF) / mpp
+			var rp := R / mpp * 1.3 + 2.0
+			for j in range(maxi(0, floori(cz - rp)), mini(S - 1, ceili(cz + rp)) + 1):
+				for i in range(maxi(0, floori(cx - rp)), mini(S - 1, ceili(cx + rp)) + 1):
+					var q := (pow(i + 0.5 - cx, 2.0) + pow(j + 0.5 - cz, 2.0)) * mpp * mpp / (R * R)
+					if q >= 1.6:
+						continue
+					var k := j * S + i
+					var f := exp(-q * 1.6)
+					cov[k] = maxf(cov[k], f * (0.95 + 0.1 * th))
+					top[k] += H * f * f
+					base[k] += B * f * f
+					wsum[k] += f * f
 	var data := PackedByteArray()
 	data.resize(S * S * 3)
 	for k in S * S:
@@ -89,7 +115,7 @@ func build(clouds: Clouds, atmo: Atmo, height: Callable) -> void:
 	if lo == INF:
 		lo = 1000.0
 		hi = 1100.0
-	material.set_shader_parameter("slab", Vector2(lo - 30.0, hi + 60.0))
+	material.set_shader_parameter("slab", Vector2(lo - 30.0, lo + (hi - lo) * 1.15 + 60.0))
 	# 雲は風下へゆっくり流れる（模様だけ。位置は上昇気流と結び付いたまま）
 	material.set_shader_parameter("wind", Vector2(atmo.wdx, atmo.wdz) * atmo.wind_speed * 0.6)
 
@@ -101,8 +127,13 @@ func set_light(sun: DirectionalLight3D, env: Environment) -> void:
 	var up := clampf(d.y * 1.8, 0.08, 1.0)
 	var sc := sun.light_color
 	material.set_shader_parameter("sun_col", Vector3(sc.r, sc.g, sc.b) * sun.light_energy * 1.5)
-	material.set_shader_parameter("amb_top", Vector3(0.62, 0.72, 0.9) * (0.4 + 1.1 * up) * 0.5)
+	material.set_shader_parameter("amb_top", Vector3(0.62, 0.72, 0.9) * (0.55 + 1.0 * up) * 0.36)
 	var fc := env.fog_light_color
-	material.set_shader_parameter("amb_bot", Vector3(fc.r, fc.g, fc.b) * (0.35 + 0.6 * up) * 0.32)
+	# 雲の下側・影：空の青と霞の色の中間（影が茶色く汚れて見えないように）
+	material.set_shader_parameter("amb_bot", Vector3(fc.r, fc.g, fc.b).lerp(Vector3(0.55, 0.64, 0.82), 0.5) * (0.4 + 0.6 * up) * 0.28)
 	material.set_shader_parameter("fog_col", Vector3(fc.r, fc.g, fc.b))
+	# 雲底に当たる地面の照り返し（田畑と街の平均的な色 × 日の強さ）
+	material.set_shader_parameter("ground_col", Vector3(0.20, 0.18, 0.14) * sun.light_energy * up)
+	# 太陽が低い（高度 25° 未満）ほど雲の上側を金色に
+	material.set_shader_parameter("golden", 1.0 - smoothstep(0.08, 0.42, d.y))
 	material.set_shader_parameter("fog_density", env.fog_density)

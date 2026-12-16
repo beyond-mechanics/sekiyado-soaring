@@ -234,14 +234,19 @@ func _build_environment() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.70, 0.77, 0.85)
-	env.fog_density = 0.00001
+	# 霞（空気遠近）：関東の冬の視程 30 km 前後に合わせて、遠くの地面ほど空の色に溶ける（2026-12-16 に 0.00001 から濃く）
+	env.fog_density = 0.00003
 	env.fog_sky_affect = 0.25
-	env.fog_aerial_perspective = 0.5
+	env.fog_aerial_perspective = 0.75
 	world_env.environment = env
 	if shot_args.get("tonemap", "") == "agx":
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	if shot_args.has("nofog"):
 		env.fog_enabled = false
+	if shot_args.has("fog"):   # 画面確認用：霞の濃さ [1/m]
+		env.fog_density = float(shot_args.fog)
+	if shot_args.has("aerial"):
+		env.fog_aerial_perspective = float(shot_args.aerial)
 	add_child(world_env)
 
 	sun = DirectionalLight3D.new()
@@ -1422,6 +1427,9 @@ func _screenshot_tick(dt: float) -> void:
 		s.brake = float(shot_args.brake)
 	if shot_args.has("roll") and active:   # 画面確認用：補助翼を当て続ける（−1〜1、正で右）
 		ctl.roll = float(shot_args.roll)
+	if shot_args.has("nohud"):   # 画面確認用：文字・地図を消す（風景の前後比較）
+		for n in [hud, hud_right, mini_map, thermal_panel, pattern_panel]:
+			if n: n.visible = false
 	var after := float(shot_args.get("after", "3"))
 	if shot_time >= after:
 		var img := get_viewport().get_texture().get_image()
