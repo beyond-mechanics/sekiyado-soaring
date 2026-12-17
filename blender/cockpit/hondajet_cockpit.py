@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, os.path.join(HERE, '..', 'aircraft'))
 sys.path.insert(0, HERE)
 import common as C  # noqa: E402
+from common import sim  # noqa: E402
 import parts as P  # noqa: E402
 import hondajet as HJ  # noqa: E402
 
@@ -55,7 +56,8 @@ COLORS = {
     'glass': ((0.02, 0.02, 0.025), 0.05),
 }
 
-EYE = V((-0.34, 0.30, -2.82))
+EYE = V((-0.34, 0.50, -2.82))   # 機首越しに前が見える高さ（0.30 では機首の中しか見えなかった。屋根まで約 24 cm）
+SEAT_DY = 0.12                  # 座席を上げた分（目を 0.30 → 0.50 に上げたので体も上げる。膝が操縦輪の軸に当たらない所まで）
 PANEL_ORIGIN = V((0, 0.03, -3.40))
 PANEL_TILT = math.radians(14)
 
@@ -92,11 +94,78 @@ def yoke(name, pivot, M):
     return out
 
 
+# 窓の内側の縁（窓枠の内張り）。外形の窓は胴体の面ごとにガラスにするので、縁が面の大きさのギザギザになる
+# （外からは黒い塗りに隠れるが、室内からは見える）。その上に、角を丸めた滑らかな形の帯を内側から貼って隠す。
+TRIM_IN = 0.10        # 帯の窓側の縁：win_d がこの値の線（ガラスの面は win_d > 0.04、面の大きさは約 4 cm）
+TRIM_OUT = -0.04      # 帯の外側の縁（黒い塗りの外まで）
+TRIM_ROUND = 0.015    # 角の丸み [m]（4 つの縁までの距離を滑らかな最小値でまとめる）
+TRIM_POST = 0.055     # 風防の真ん中の柱：中心線から窓側の縁まで TRIM_IN - TRIM_POST ≒ 4.5 cm
+TRIM_SCALE = 0.95     # 内壁（0.955）よりわずかに内側
+TRIM_CENTER = (-3.65, 1.0)   # 片側の窓の中ほど（z, 真上からの角度）。ここから放射状に縁を探す
+
+
+def _trim_d(z, a):
+    """片側の窓の内側までの距離のめやす（角を丸めた win_d と、中心線の柱）。a は真上からの角度（負は反対側へ越えた所）。"""
+    p = HJ.fuse_point(z, math.pi / 2 - abs(a))
+    t = [float(x) for x in HJ.win_terms(z, p.y, math.cos(a))]
+    t.append(a * HJ.fuse_at(z)[0] + TRIM_POST)
+    k = TRIM_ROUND
+    m = min(t)
+    return m - k * math.log(sum(math.exp(-(x - m) / k) for x in t))
+
+
+def _ray_hit(dz, da, c, t0=0.0, t1=2.0):
+    """窓の中ほどから (dz, da) の向きに進み、_trim_d が c になる所（二分法）。"""
+    z0, a0 = TRIM_CENTER
+    f = lambda t: _trim_d(z0 + dz * t, a0 + da * t) - c
+    if f(t0) < 0:
+        return None
+    lo, hi = t0, t1
+    while f(hi) > 0:
+        hi *= 1.5
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+    return lo          # 窓側に残る方（屋根の後ろの縁のような段差でも内側の値を返す）
+
+
+def window_trim(M, n=360):
+    """左右の窓の内側の縁の帯。中心から放射状に、窓側の縁（TRIM_IN）と外側の縁（TRIM_OUT）を探して帯にする。"""
+    r = HJ.fuse_at(TRIM_CENTER[0])[0]
+    pairs = []
+    for k in range(n):
+        th = 2 * math.pi * k / n
+        dz, da = math.cos(th), math.sin(th) / r      # z と弧の長さで等方的な向き
+        ti = _ray_hit(dz, da, TRIM_IN)
+        to = _ray_hit(dz, da, TRIM_OUT, t0=ti)
+        pairs.append(((TRIM_CENTER[0] + dz * ti, TRIM_CENTER[1] + da * ti), (TRIM_CENTER[0] + dz * to, TRIM_CENTER[1] + da * to)))
+
+    def pt(z, a, side):
+        q = HJ.fuse_point(z, math.pi / 2 - a)
+        yc = HJ.fuse_point(z, 0.0).y
+        return sim(side * q.x * TRIM_SCALE, yc + (q.y - yc) * TRIM_SCALE, z)
+    objs = []
+    for side in (1, -1):
+        rows = [[pt(*a, side), pt(*b, side)] for a, b in pairs]
+        rows.append(rows[0])
+        if side < 0:
+            rows = [list(reversed(rw)) for rw in rows]
+        ob = C.grid_mesh(f'window_trim_{"R" if side > 0 else "L"}', rows, closed_u=False, mats=[M['frame']])
+        bpy.context.scene.collection.objects.link(ob)
+        P.solidify(ob, 0.004, 0)
+        objs.append(ob)
+    return objs
+
+
 def build():
     M = P.materials(COLORS)
     objs = []
-    o, _ = P.shell_rim_frame(HJ, M, (-3.95, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.05, bulkhead_top=0.16)
+    # 内壁は機首の先まで（風防の前の縁は目より高く、その前の機首は外からは見えない。胴体の内側の白い面が見えていた）。
+    # グレアシールドより前は暗い色
+    o, _ = P.shell_rim_frame(HJ, M, (-6.0, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.05, bulkhead_top=0.16,
+                             fuse_res=(12, 80, 140), dark_before_z=-3.95)
     objs += o
+    objs += window_trim(M)
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
 
@@ -149,21 +218,21 @@ def build():
             if seat == '':
                 pedals.append(pp[0])
         seat_pan = C.box('seat_pan' + seat, 0.48, 0.10, 0.50, M['seat'], bevel=0.04)
-        P.place(seat_pan, V((sx, -0.42, -2.62)))
+        P.place(seat_pan, V((sx, -0.42 + SEAT_DY, -2.62)))
         back = C.box('seat_back' + seat, 0.50, 0.75, 0.10, M['seat'], bevel=0.04)
         back.rotation_euler = (0.22, 0, 0)
-        P.place(back, V((sx, -0.02, -2.32)), back.rotation_euler.to_matrix().to_4x4())
+        P.place(back, V((sx, -0.02 + SEAT_DY, -2.32)), back.rotation_euler.to_matrix().to_4x4())
         head = C.box('seat_head' + seat, 0.28, 0.20, 0.10, M['seat'], bevel=0.04)
-        P.place(head, V((sx, 0.45, -2.22)))
+        P.place(head, V((sx, 0.45 + SEAT_DY, -2.22)))
         objs += [seat_pan, back, head]
 
     # ---- 自分（左席）の体と、副操縦士（右席）の脚
-    objs += P.legs('self', V((-0.34, -0.34, -2.72)), 0.13, V((-0.34, -0.20, -3.22)), V((-0.34, -0.58, -3.66)), M, pedal_parents=pedals)
-    objs += P.torso('self_torso', V((-0.34, 0.02, -2.70)), (0.19, 0.27, 0.13), M)
-    objs += P.harness('harness', V((-0.34, -0.12, -2.84)), [V((-0.56, -0.32, -2.64)), V((-0.12, -0.32, -2.64))],
-                      [V((-0.44, 0.28, -2.66)), V((-0.24, 0.28, -2.66))], M)
+    objs += P.legs('self', V((-0.34, -0.34 + SEAT_DY, -2.72)), 0.13, V((-0.34, -0.20 + SEAT_DY * 0.6, -3.22)), V((-0.34, -0.58, -3.66)), M, pedal_parents=pedals)
+    objs += P.torso('self_torso', V((-0.34, 0.02 + SEAT_DY, -2.70)), (0.19, 0.27, 0.13), M)
+    objs += P.harness('harness', V((-0.34, -0.12 + SEAT_DY, -2.84)), [V((-0.56, -0.32 + SEAT_DY, -2.64)), V((-0.12, -0.32 + SEAT_DY, -2.64))],
+                      [V((-0.44, 0.28 + SEAT_DY, -2.66)), V((-0.24, 0.28 + SEAT_DY, -2.66))], M)
     M2 = dict(M, suit=M['suit2'])
-    objs += P.legs('copilot', V((0.34, -0.34, -2.72)), 0.13, V((0.34, -0.20, -3.22)), V((0.34, -0.58, -3.66)), M2)
+    objs += P.legs('copilot', V((0.34, -0.34 + SEAT_DY, -2.72)), 0.13, V((0.34, -0.20 + SEAT_DY * 0.6, -3.22)), V((0.34, -0.58, -3.66)), M2)
     objs.append(P.empty('shoulder_R', V((EYE.x + 0.17, EYE.y - 0.24, EYE.z + 0.06))))
     objs.append(P.empty('eye', EYE))
     return objs

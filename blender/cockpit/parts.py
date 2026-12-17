@@ -480,9 +480,10 @@ def canopy_rim(name, edge_pts_right, M, inset=0.012):
 
 
 # ---------------- 胴体から作る内壁・縁・キャノピー枠 ----------------
-def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floor_y=0.0, bulkhead_z=None, bulkhead_top=None):
-    """機体スクリプト（mod）の胴体の形から、内壁（キャノピーの開口つき）・操縦席の縁・キャノピー枠の内側の帯を作る。"""
-    fuse = mod.build_fuselage(mod.materials(), 8, 22, 70)
+def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floor_y=0.0, bulkhead_z=None, bulkhead_top=None, fuse_res=(8, 22, 70), dark_before_z=None):
+    """機体スクリプト（mod）の胴体の形から、内壁（キャノピーの開口つき）・操縦席の縁・キャノピー枠の内側の帯を作る。
+    fuse_res：内壁の元にする胴体の分割（kc, kb, rows）。胴体の面を窓にする機体は細かくしないと開口の縁が粗いギザギザになる。"""
+    fuse = mod.build_fuselage(mod.materials(), *fuse_res)
     bpy.context.scene.collection.objects.link(fuse)
     shell = C.interior_shell('cockpit_shell', fuse, M['shell'], zrange, scale=(shell_scale, shell_scale, 0.995))
     bpy.data.objects.remove(fuse, do_unlink=True)
@@ -491,8 +492,8 @@ def shell_rim_frame(mod, M, zrange, frame_w=0.075, n=48, shell_scale=0.955, floo
         shell.data.materials.append(M['floor'])
         for f in shell.data.polygons:
             c = shell.matrix_world @ f.center
-            if c.z < floor_y:
-                f.material_index = 1
+            if c.z < floor_y or (dark_before_z is not None and -c.y < dark_before_z):
+                f.material_index = 1      # dark_before_z：それより前（機首の中）も暗く
     c0, c1 = mod.CANOPY
     zs = [c0 + (c1 - c0) * (1 - math.cos(k / n * math.pi)) / 2 for k in range(1, n)]
     edge, band_r = [], []
