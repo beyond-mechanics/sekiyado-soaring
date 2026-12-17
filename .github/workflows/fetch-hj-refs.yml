@@ -25,7 +25,9 @@ jobs:
           for cat in ['Category:Honda HA-420 HondaJet', 'Category:HondaJet']:
               q = api + urllib.parse.urlencode({'action': 'query', 'list': 'categorymembers', 'cmtitle': cat, 'cmtype': 'file|subcat', 'cmlimit': 200, 'format': 'json'})
               try:
-                  for m in json.loads(get(q))['query']['categorymembers']:
+                  r = json.loads(get(q))
+                  print(cat, str(r)[:200])
+                  for m in r['query']['categorymembers']:
                       if m['ns'] == 6:
                           titles.append(m['title'])
                       elif m['ns'] == 14:
@@ -34,7 +36,10 @@ jobs:
               except Exception as e:
                   print(cat, e)
           q = api + urllib.parse.urlencode({'action': 'query', 'list': 'search', 'srsearch': 'HondaJet', 'srnamespace': 6, 'srlimit': 100, 'format': 'json'})
-          titles += [x['title'] for x in json.loads(get(q))['query']['search']]
+          r = json.loads(get(q))
+          print('search:', str(r)[:300])
+          titles += [x['title'] for x in r.get('query', {}).get('search', [])]
+          print(len(titles), 'titles')
           titles = list(dict.fromkeys(t for t in titles if t.lower().endswith(('.jpg', '.jpeg', '.png'))))[:120]
           credits = []
           for k, t in enumerate(titles):
