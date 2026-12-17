@@ -30,6 +30,7 @@ var _flex := 1.0                         # いまの「翼が感じている荷�
 var _flex_v := 0.0
 var _flex_started := false
 var self_pilot: Node3D                   # 室内ビューで隠す自分（前席・左席）
+var has_pilots := false                  # 人体のパイロット（pilots_<機体>.glb）を乗せたか
 var hide_in_cockpit: Array[Node3D] = []
 var _brake_k := 0.0
 # 尾輪式（Extra）：地上では尾が下がる。主輪の接地点を軸に機首上げで見せ、速度が付くと尾が上がる
@@ -48,6 +49,8 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	var scene: PackedScene = load(file)
 	var root := scene.instantiate()
 	v.add_child(root)
+	if quality > 0:
+		v.has_pilots = v._seat_pilots(root, model)
 	v._collect(root)
 	v._setup_wing(model)
 	v._setup_prop_discs()
@@ -59,6 +62,33 @@ static func create(model: String, quality: int) -> AircraftVisual:
 		if p2 is Node3D:
 			p2.visible = false
 	return v
+
+
+# 操縦席の人：機体の glb の簡単な人形（pilot_1・pilot_2 の下の胴と頭）を、
+# blender/pilots.py が作った人体（MakeHuman、CC0）に差し替える。ノードの位置は同じなので子だけ入れ替える
+func _seat_pilots(root: Node, model: String) -> bool:
+	var path := "res://data/models/pilots_%s.glb" % model
+	if not ResourceLoader.exists(path):
+		return false
+	var src := (load(path) as PackedScene).instantiate()
+	var done := false
+	for nm in ["pilot_1", "pilot_2"]:
+		var dst := root.find_child(nm, true, false)
+		var fig := src.find_child(nm, true, false)
+		if dst == null or fig == null:
+			continue
+		for c in dst.get_children():
+			dst.remove_child(c)
+			c.free()
+		for c in fig.get_children():
+			c.owner = null
+			for d in c.find_children("*", "", true, false):
+				d.owner = null
+			fig.remove_child(c)
+			dst.add_child(c)
+		done = true
+	src.free()
+	return done
 
 
 func _setup_wing(model: String) -> void:

@@ -18,6 +18,7 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 | `cockpit/super_dimona_cockpit.py` | `godot/data/models/cockpit_super_dimona.glb` | Super Dimona の両席の内装（同上） |
 | `cockpit/extra_330_cockpit.py` | `godot/data/models/cockpit_extra_330.glb` | Extra 330LX の後席（機長席）の内装。前席は空席 |
 | `cockpit/shinden_cockpit.py` | `godot/data/models/cockpit_shinden.glb` | 震電の操縦席（丸型計器・照準器の形・左の壁のスロットル・右の壁のフラップと脚のレバー） |
+| `pilots.py`（`human.py`） | `godot/data/models/pilots_<機体>.glb` | 操縦席に座ったパイロット（MakeHuman の人体、CC0。`third_party/makehuman/`）。骨を回して背もたれに寄りかかり、足はペダル、手は操縦桿・スロットル・太ももへ。Godot の AircraftVisual が機体の glb の簡単な人形（`pilot_1`・`pilot_2`）の中身と差し替える（詳細モデルだけ）。帽子・サングラス・ヘッドセット・革の飛行帽・グライダーの 4 点式ベルト・靴は bpy で足す |
 | `cockpit/hondajet_cockpit.py` | `godot/data/models/cockpit_hondajet.glb` | ホンダジェットの左席（大きな画面 3 枚・操縦輪・中央のスロットル 2 本とフラップ・脚のレバー）。画面の中身は Godot が描く |
 
 小物の置き場所は `src/world/props.js` の `PLACES`（滑走路座標）。実際の位置が分かったらここを直します。
@@ -54,6 +55,7 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 ## 操縦席の中と主翼の骨
 
 - `interior`：キャノピーから見える範囲の内壁・座席・計器盤のフード・パイロット 2 名（`pilot_1`＝本人（前席・左席）、`pilot_2`）。コックピット視点では `pilot_1` の頭を隠す（目が頭の中にあるため）。three.js 版は glTF に `interior` があれば自前の内装を作らない
+- パイロットの人体：`python blender/pilots.py --out godot/data/models`（数秒。焼き込みなし）。席ごとの腰・目・膝・足首・握る点は `pilots.py` の `seats()`（内装スクリプトの EYE・`P.legs`・操縦桿に合わせてあるので、内装を変えたらここも直す）。目の位置は「頭がキャノピーに当たらない」ことを優先して内装の EYE より低め・後ろにしてある席がある。`[human] 目の位置のずれ` は狙いに届かなかった量。Godot での確かめ方は `godot --path godot -s res://tools/model_preview.gd -- duo_discus_t 出力先 "" agx cabin`（操縦席に寄った 3 枚）
 - `wing_rig`：主翼のしなり用の骨 `wing_L_0..3`・`wing_R_0..3`（根元→翼端）。ローカル Y が翼幅方向（外向き）、**ローカル X まわりの正の回転で翼端が上がる**。補助翼は 3 番目の骨（`_2`）、エアブレーキは Duo が `_1`、Dimona が `_0` に付いて一緒に動く。休みの姿勢は飛行中 1 g のたわみ（Duo は翼端で約 0.34 m 上がった形）
 
 ## 決まりごと（ほかの機体・小物を足すとき）

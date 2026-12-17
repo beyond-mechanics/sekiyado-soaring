@@ -93,6 +93,10 @@ func _build(visual: AircraftVisual) -> void:
 	var root := (load(path) as PackedScene).instantiate()
 	add_child(root)
 	_walk(root)
+	if visual.has_pilots:     # 隣・前の席の人は外形の人体を見せるので、内装の脚は隠す
+		for k in nodes:
+			if String(k).begins_with("passenger_") or String(k).begins_with("copilot_"):
+				(nodes[k] as Node3D).visible = false
 	for nm in HIDE[type]:
 		var n := visual.find_child(nm, true, false)
 		if n is Node3D:
