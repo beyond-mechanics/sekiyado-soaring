@@ -9,7 +9,7 @@ permissions:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Fetch
@@ -17,33 +17,33 @@ jobs:
           mkdir -p refs/hondajet
           python3 - <<'PY'
           import json, urllib.request, urllib.parse, time
-          UA = {'User-Agent': 'sekiyado-sim-reference-fetch/1.0 (GitHub Actions)'}
+          UA = {'User-Agent': 'sekiyado-sim-reference-fetch/1.0 (GitHub Actions; reference photos for a hobby flight sim)'}
           def get(url):
-              return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
+              for k in range(6):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
+                  except urllib.error.HTTPError as e:
+                      if e.code != 429:
+                          raise
+                      time.sleep(10 * (k + 1))
+              raise RuntimeError('429 ' + url)
           api = 'https://commons.wikimedia.org/w/api.php?'
-          titles = []
-          for cat in ['Category:Honda HA-420 HondaJet', 'Category:HondaJet']:
+          def members(cat, depth):
               q = api + urllib.parse.urlencode({'action': 'query', 'list': 'categorymembers', 'cmtitle': cat, 'cmtype': 'file|subcat', 'cmlimit': 200, 'format': 'json'})
-              try:
-                  r = json.loads(get(q))
-                  print(cat, str(r)[:200])
-                  for m in r['query']['categorymembers']:
-                      if m['ns'] == 6:
-                          titles.append(m['title'])
-                      elif m['ns'] == 14:
-                          q2 = api + urllib.parse.urlencode({'action': 'query', 'list': 'categorymembers', 'cmtitle': m['title'], 'cmtype': 'file', 'cmlimit': 100, 'format': 'json'})
-                          titles += [x['title'] for x in json.loads(get(q2))['query']['categorymembers']]
-              except Exception as e:
-                  print(cat, e)
-          q = api + urllib.parse.urlencode({'action': 'query', 'list': 'search', 'srsearch': 'HondaJet', 'srnamespace': 6, 'srlimit': 100, 'format': 'json'})
-          r = json.loads(get(q))
-          print('search:', str(r)[:300])
-          titles += [x['title'] for x in r.get('query', {}).get('search', [])]
+              out = []
+              for m in json.loads(get(q)).get('query', {}).get('categorymembers', []):
+                  if m['ns'] == 6:
+                      out.append(m['title'])
+                  elif m['ns'] == 14 and depth > 0:
+                      out += members(m['title'], depth - 1)
+              time.sleep(1)
+              return out
+          titles = members('Category:Honda HA-420 HondaJet', 3)
+          titles = list(dict.fromkeys(t for t in titles if t.lower().endswith(('.jpg', '.jpeg', '.png'))))[:100]
           print(len(titles), 'titles')
-          titles = list(dict.fromkeys(t for t in titles if t.lower().endswith(('.jpg', '.jpeg', '.png'))))[:120]
           credits = []
           for k, t in enumerate(titles):
-              q = api + urllib.parse.urlencode({'action': 'query', 'titles': t, 'prop': 'imageinfo', 'iiprop': 'url|extmetadata', 'iiurlwidth': 1280, 'format': 'json'})
+              q = api + urllib.parse.urlencode({'action': 'query', 'titles': t, 'prop': 'imageinfo', 'iiprop': 'url|extmetadata', 'iiurlwidth': 960, 'format': 'json'})
               try:
                   p = next(iter(json.loads(get(q))['query']['pages'].values()))
                   ii = p['imageinfo'][0]
@@ -52,7 +52,7 @@ jobs:
                   credits.append(f"{k:03d}\t{t}\t{md.get('LicenseShortName', {}).get('value', '')}")
               except Exception as e:
                   print(t, e)
-              time.sleep(0.5)
+              time.sleep(3)
           open('refs/hondajet/list.tsv', 'w').write('\n'.join(credits) + '\n')
           print(len(credits), 'files')
           PY
