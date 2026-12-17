@@ -10,7 +10,13 @@ const VIEWS := {
 	"wing": [Vector3(4.4, 0.62, -2.0), Vector3(5.7, 0.42, -0.45), 40.0],
 	"top": [Vector3(1.3, 2.0, -0.9), Vector3(0, 0.2, 0.5), 45.0],
 	"belly": [Vector3(-1.8, -0.8, 2.6), Vector3(0, -0.35, 0.3), 50.0],
+	"gear": [Vector3(-5.2, -1.2, -3.6), Vector3(0.3, -1.0, 0.2), 36.0],
+	"tail": [Vector3(3.6, 0.9, 7.6), Vector3(0.6, -0.1, 3.0), 36.0],
+	"above": [Vector3(-4.5, 7.5, -6.5), Vector3(0, 0, -0.2), 44.0],
 }
+
+# 原点から地面までの高さ（脚の長い機体。無い機体は 1.0）
+const GROUND := {"shinden": 2.0, "hondajet": 1.25}
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
@@ -50,7 +56,7 @@ func _init() -> void:
 	gm.albedo_color = Color(0.36, 0.43, 0.27)
 	gm.roughness = 1.0
 	ground.material_override = gm
-	ground.position.y = -1.0
+	ground.position.y = -float(GROUND.get(model, 1.0))
 	root.add_child(ground)
 	var ac := AircraftVisual.create(model, 0 if lod != "" else 2)
 	root.add_child(ac)

@@ -87,15 +87,18 @@ class Surface:
         self.x, self.y, self.z = P[:, 0], P[:, 1], P[:, 2]
         self.base, self.rough, self.ao = base, rough, ao
         self.height = np.zeros(len(P))
+        self.metal = np.zeros(len(P))          # 金属（塗装が剥げた地金など）。glTF の metallic
 
     def where(self, *parts):
         return np.isin(self.part, parts)
 
-    def paint(self, color, a, rough=None, height=None):
+    def paint(self, color, a, rough=None, height=None, metal=None):
         a = np.clip(a, 0, 1)
         self.base = blend(self.base, color, a)
         if rough is not None:
             self.rough = self.rough * (1 - a) + rough * a
+        if metal is not None:
+            self.metal = self.metal * (1 - a) + metal * a
         if height is not None:
             self.height = self.height + height * a
 
@@ -317,26 +320,37 @@ def bake(objects, name, out_dir, size, features, part_of, keep=KEEP, normal=True
         nt.links.new(oi.outputs['Object Index'], cx.inputs[0])
         return cx.outputs[0]
 
-    maps = {}
-    for key, fn in (('P', pos), ('N', nor), ('T', tan), ('I', info)):
-        m = _emit_material('__bake_' + key, fn)
-        saved = _swap_all(targets, m)
-        img = _image('__' + key, size)
-        maps[key] = _bake(targets, img, 'EMIT', 0)
-        _restore(saved)
-        bpy.data.materials.remove(m)
-        bpy.data.images.remove(img)
-    # 2) 元の色・ざらつき・AO（材質はそのまま。文字の板は AO に影を落とさないよう隠す）
-    decals = [d for o in objects for d in [o, *o.children_recursive] if d.name.startswith('decal_') and not d.hide_render]
-    for d in decals:
-        d.hide_render = True
-    for key, kind, kw in (('C', 'DIFFUSE', dict(pass_filter={'COLOR'})), ('R', 'ROUGHNESS', {}), ('A', 'AO', {})):
-        img = _image('__' + key, size)
-        maps[key] = _bake(targets, img, kind, margin, **kw)
-        bpy.data.images.remove(img)
-    _cleanup_bake_nodes()
-    for d in decals:
-        d.hide_render = False
+    # 描く内容だけを調整するとき用：環境変数 SURFACE_CACHE のフォルダに Cycles の焼き結果を取っておき、次からは読むだけにする
+    # （形・UV を変えたら消すこと）
+    cache = os.environ.get('SURFACE_CACHE')
+    cache = os.path.join(cache, f'{name}_{size}.npz') if cache else None
+    if cache and os.path.exists(cache):
+        maps = dict(np.load(cache))
+    else:
+        maps = {}
+        for key, fn in (('P', pos), ('N', nor), ('T', tan), ('I', info)):
+            m = _emit_material('__bake_' + key, fn)
+            saved = _swap_all(targets, m)
+            img = _image('__' + key, size)
+            maps[key] = _bake(targets, img, 'EMIT', 0)
+            _restore(saved)
+            bpy.data.materials.remove(m)
+            bpy.data.images.remove(img)
+        # 2) 元の色・ざらつき・AO（材質はそのまま。文字の板は AO に影を落とさないよう隠す）
+        decals = [d for o in objects for d in [o, *o.children_recursive] if d.name.startswith('decal_') and not d.hide_render]
+        for d in decals:
+            d.hide_render = True
+        for key, kind, kw in (('C', 'DIFFUSE', dict(pass_filter={'COLOR'})), ('R', 'ROUGHNESS', {}), ('A', 'AO', {})):
+            img = _image('__' + key, size)
+            maps[key] = _bake(targets, img, kind, margin, **kw)
+            bpy.data.images.remove(img)
+        _cleanup_bake_nodes()
+        for d in decals:
+            d.hide_render = False
+
+        if cache:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            np.savez(cache, **maps)
 
     cover = maps['I'][:, 1] > 0.5
     idx = np.nonzero(cover)[0]
@@ -365,12 +379,16 @@ def bake(objects, name, out_dir, size, features, part_of, keep=KEEP, normal=True
     rough[idx] = np.clip(S.rough, 0.04, 1)
     height[idx] = S.height
     rgb, rough, height = _dilate(rgb, rough, height, cover, size, margin)
+    metal = np.zeros(size * size)
+    if np.any(S.metal > 0):
+        metal[idx] = np.clip(S.metal, 0, 1)
+        metal = _dilate(np.zeros((size * size, 3)), metal, np.zeros(size * size), cover, size, margin)[1]
 
     def rgba(c3):
         return np.concatenate([c3, np.ones((len(c3), 1))], 1)
 
     base_img = _save(f'{name}_base', rgba(_srgb(rgb)), size, os.path.join(out_dir, f'{name}_base.jpg'), 'JPEG', srgb=True)
-    orm = np.stack([np.ones(size * size), rough, np.zeros(size * size)], 1)
+    orm = np.stack([np.ones(size * size), rough, metal], 1)
     orm_img = _save(f'{name}_orm', rgba(orm), size, os.path.join(out_dir, f'{name}_orm.jpg'), 'JPEG')
     nrm_img = None
     if normal:
