@@ -56,9 +56,11 @@ COLORS = {
     'glass': ((0.02, 0.02, 0.025), 0.05),
 }
 
-EYE = V((-0.34, 0.50, -2.82))   # 機首越しに前が見える高さ（0.30 では機首の中しか見えなかった。屋根まで約 24 cm）
+# 2026-12-17：外形を実機の写真に合わせて客室の床・天井が約 0.2 m 上がったので、内装（窓枠と内壁を除く）を DY だけ上げる
+DY = 0.18
+EYE = V((-0.34, 0.50, -2.82))   # DY を足す前の目の位置（足した後 0.68：屋根まで約 35 cm、機首越しに前が見える）
 SEAT_DY = 0.12                  # 座席を上げた分（目を 0.30 → 0.50 に上げたので体も上げる。膝が操縦輪の軸に当たらない所まで）
-PANEL_ORIGIN = V((0, 0.03, -3.40))
+PANEL_ORIGIN = V((0, 0.10, -3.40))     # DY を足すと 0.28：グレアシールドの上（約 0.45）が風防の下の縁のすぐ下
 PANEL_TILT = math.radians(14)
 
 
@@ -96,12 +98,12 @@ def yoke(name, pivot, M):
 
 # 窓の内側の縁（窓枠の内張り）。外形の窓は胴体の面ごとにガラスにするので、縁が面の大きさのギザギザになる
 # （外からは黒い塗りに隠れるが、室内からは見える）。その上に、角を丸めた滑らかな形の帯を内側から貼って隠す。
-TRIM_IN = 0.10        # 帯の窓側の縁：win_d がこの値の線（ガラスの面は win_d > 0.04、面の大きさは約 4 cm）
-TRIM_OUT = -0.04      # 帯の外側の縁（黒い塗りの外まで）
+TRIM_IN = 0.065       # 帯の窓側の縁：win_d がこの値の線（ガラスの面は win_d > 0.01、面の大きさは約 5 cm）
+TRIM_OUT = -0.05      # 帯の外側の縁（黒い塗り win_d > -0.02 の外まで）
 TRIM_ROUND = 0.015    # 角の丸み [m]（4 つの縁までの距離を滑らかな最小値でまとめる）
-TRIM_POST = 0.055     # 風防の真ん中の柱：中心線から窓側の縁まで TRIM_IN - TRIM_POST ≒ 4.5 cm
-TRIM_SCALE = 0.95     # 内壁（0.955）よりわずかに内側
-TRIM_CENTER = (-3.65, 1.0)   # 片側の窓の中ほど（z, 真上からの角度）。ここから放射状に縁を探す
+TRIM_POST = 0.025     # 風防の真ん中の柱：中心線から窓側の縁まで TRIM_IN - TRIM_POST ≒ 4 cm
+TRIM_SCALE = 0.935    # 内壁（0.955、原点まわりに縮める）より 1〜2 cm 内側（近すぎると窓の下の縁で内壁が手前に出る）
+TRIM_CENTER = (-3.50, 0.50)  # 片側の窓の中ほど（z, 真上からの角度。_trim_d が最大の所）。ここから放射状に縁を探す
 
 
 def _trim_d(z, a):
@@ -162,10 +164,11 @@ def build():
     objs = []
     # 内壁は機首の先まで（風防の前の縁は目より高く、その前の機首は外からは見えない。胴体の内側の白い面が見えていた）。
     # グレアシールドより前は暗い色
-    o, _ = P.shell_rim_frame(HJ, M, (-6.0, -2.2), frame_w=0.07, floor_y=-0.35, bulkhead_z=-4.05, bulkhead_top=0.16,
-                             fuse_res=(12, 80, 140), dark_before_z=-3.95)
+    o, _ = P.shell_rim_frame(HJ, M, (-6.0, -2.2), frame_w=0.07, floor_y=-0.20, bulkhead_z=-4.05, bulkhead_top=0.38,
+                             fuse_res=(12, 80, 140), dark_before_z=-4.10)
     objs += o
     objs += window_trim(M)
+    fixed = {ob.name for ob in objs}            # 胴体から作った内壁・隔壁・窓枠は動かさない
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
 
@@ -235,6 +238,9 @@ def build():
     objs += P.legs('copilot', V((0.34, -0.34 + SEAT_DY, -2.72)), 0.13, V((0.34, -0.20 + SEAT_DY * 0.6, -3.22)), V((0.34, -0.58, -3.66)), M2)
     objs.append(P.empty('shoulder_R', V((EYE.x + 0.17, EYE.y - 0.24, EYE.z + 0.06))))
     objs.append(P.empty('eye', EYE))
+    for ob in bpy.context.scene.objects:
+        if ob.parent is None and ob.name not in fixed:
+            ob.location.z += DY                      # Blender の Z ＝ シムの y（上）
     return objs
 
 
