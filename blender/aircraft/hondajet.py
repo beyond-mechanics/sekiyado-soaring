@@ -27,28 +27,33 @@ V = Vector
 GEAR_H = 1.25                            # 原点（胴体の中心線）の地面からの高さ。src/sim/flight.js の gearH
 # 胴体：z, 半幅, 上端, 下端（下がり気味に尖った層流の機首、太い客室、上へ跳ね上がる尾部）
 FUSE = [
-    (-5.95, 0.025, -0.150, -0.210),
-    (-5.75, 0.160, -0.010, -0.380),
-    (-5.30, 0.330, 0.150, -0.570),
-    (-4.70, 0.480, 0.330, -0.700),
-    (-4.00, 0.620, 0.430, -0.770),       # 風防の前の機首の上面は低く（操縦席から機首越しに前が見えるように。0.53 では目より高かった）
-    (-3.30, 0.730, 0.700, -0.790),
-    (-2.50, 0.770, 0.800, -0.790),
-    (0.00, 0.770, 0.800, -0.790),
-    (2.60, 0.760, 0.790, -0.760),
-    (3.40, 0.700, 0.760, -0.620),
-    (4.30, 0.560, 0.710, -0.390),
-    (5.20, 0.360, 0.640, -0.090),
-    (5.85, 0.140, 0.540, 0.170),
-    (6.05, 0.035, 0.480, 0.300),
+    # 2026-12-17：実機の真横の写真（Wikimedia Commons、全長 12.99 m で縮尺を合わせた）から読み取った輪郭。
+    # 客室の上面は高く平ら（約 1.03）、機首は下へ垂れて細く尖る、尾部は下面が大きく跳ね上がって 5.4 m で丸く終わる
+    (-5.95, 0.025, -0.090, -0.170),
+    (-5.75, 0.170, -0.010, -0.230),
+    (-5.30, 0.340, 0.120, -0.330),
+    (-4.70, 0.490, 0.330, -0.430),
+    (-4.00, 0.630, 0.580, -0.520),
+    (-3.30, 0.740, 0.880, -0.570),
+    (-2.50, 0.780, 1.020, -0.600),
+    (-1.00, 0.780, 1.030, -0.630),
+    (0.00, 0.780, 1.030, -0.700),
+    (1.00, 0.775, 1.030, -0.660),
+    (1.80, 0.760, 1.020, -0.420),
+    (2.60, 0.720, 1.010, -0.190),
+    (3.40, 0.640, 1.000, 0.080),
+    (4.20, 0.500, 1.020, 0.320),
+    (4.80, 0.360, 1.070, 0.440),
+    (5.20, 0.200, 1.070, 0.550),
+    (5.40, 0.040, 1.000, 0.720),
 ]
 # 操縦席の窓：風防と側窓がひと続きの黒いガラス（前は機首の横まで回り込み、屋根は不透明）。
 # 胴体の面ごとに glass_at(z, phi) でガラスにする。CANOPY はその範囲（断面を細かく切る所）
-CANOPY = (-4.45, -2.65)
+CANOPY = (-4.30, -2.60)
 WIN_LOW = 1.50                           # ガラスの下の縁（真上からの角度）
 WIN_ROOF = 0.70                          # 屋根（不透明）の幅（真上からの角度）
 STRIPES = (1.88, 1.93, 1.98)             # 下面の銀灰の境目（真上からの角度。頂点の列を通すための線）
-STRIPE_Z = (-5.20, 5.40)
+STRIPE_Z = (-5.20, 5.10)
 WY = -0.50                               # 主翼の付け根の高さ（低翼）
 DIHEDRAL = math.radians(4.0)
 WING = [
@@ -58,10 +63,10 @@ WING = [
 ]
 AIL = (4.05, 5.85, 0.74)
 FLAP = (0.85, 3.95, 0.70)
-NACELLE_X, NACELLE_Y, NACELLE_R = 2.05, 0.30, 0.41
-NACELLE_Z = (0.70, 3.20)
-GEAR_MAIN = (1.30, 0.95, 0.28, 0.16)     # x, z, 車輪の半径, 幅
-GEAR_NOSE = (-4.05, 0.20, 0.11)
+NACELLE_X, NACELLE_Y, NACELLE_R = 2.05, 0.41, 0.37
+NACELLE_Z = (0.86, 2.93)
+GEAR_MAIN = (1.30, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅
+GEAR_NOSE = (-4.60, 0.20, 0.11)
 
 
 def dihedral(x):
@@ -89,26 +94,25 @@ def canopy_limit(z):
 
 
 def win_d(z, y, ny):
-    """操縦席の窓（風防＋側窓のひと続きの黒い形）の内側までの距離のめやす [m]（正が内側）。
-    前の縁は下ほど前へ（機首の横へ回り込む）、後ろの縁は下ほど前へ斜め、下の縁は機首へ上がる、
-    屋根（z > -3.40 の上向きの面）は不透明。numpy の配列でも数でも使える。"""
+    """操縦席の窓（風防＋側窓のひと続きの形）の内側までの距離のめやす [m]（正が内側）。
+    実機の写真に合わせ、胴体の上半分の帯（高さ約 0.5〜0.93）：前の縁は下ほど前へ斜め、屋根は不透明。
+    numpy の配列でも数でも使える。"""
     t = win_terms(z, y, ny)
     return np.minimum(np.minimum(t[0], t[1]), np.minimum(t[2], t[3]))
 
 
 def win_terms(z, y, ny):
     """win_d の 4 つの縁（前・後ろ・下・屋根）それぞれまでの距離。内装の窓枠（cockpit/hondajet_cockpit.py）は角を丸めて使う。"""
-    zf = -3.95 - 0.70 * np.clip((0.62 - y) / 0.50, 0.0, 1.0)
-    za = -2.70 - 0.45 * np.clip((0.62 - y) / 0.60, 0.0, 1.0)
-    ylow = np.interp(z, [-4.7, -3.8, -2.5], [0.16, 0.02, 0.02])
-    roof = np.where(z > -3.40, (0.80 - ny) * 0.8, 1.0)
-    return z - zf, za - z, y - ylow, roof
+    zf = -4.15 + 0.75 * np.clip((y - 0.50) / 0.43, 0.0, 1.0)       # 前の縁：下ほど前へ斜め（風防）
+    za = -2.73 - 0.10 * np.clip((0.90 - y) / 0.35, 0.0, 1.0)       # 後ろの縁（側窓の後ろ）
+    ylow = np.interp(z, [-4.2, -3.5, -2.7], [0.48, 0.53, 0.58])    # 下の縁
+    return z - zf, za - z, y - ylow, 0.93 - y + 0.0 * ny             # 屋根（高さ 0.93 から上は不透明）
 
 
 def glass_at(z, phi):
-    """胴体の面をガラス（透ける）にするか。描く窓の形より 4 cm 内側（ギザギザの縁は黒い塗りに隠れる）。"""
+    """胴体の面をガラス（透ける）にするか。黒く塗る窓の形（win_d > -0.02）より 3 cm 内側（ギザギザの縁は黒い塗りに隠れる）。"""
     p = fuse_point(z, math.pi / 2 - phi)
-    return phi < 2.2 and float(win_d(z, p.y, math.cos(phi))) > 0.04
+    return phi < 2.2 and float(win_d(z, p.y, math.cos(phi))) > 0.01
 
 
 def materials():
@@ -232,8 +236,8 @@ def build_nacelle(M, side, detail):
     parts.append(ex)
     # パイロン：主翼の上面から斜め前へ伸びてナセルの下面に付く薄い板
     yw = dihedral(NACELLE_X) + 0.05
-    py = [{'le': V((x, yw, 0.95)), 'c': 1.25, 'th': 0.12, 'up': V((1, 0, 0))},
-          {'le': V((x, y - R * 0.85, 1.20)), 'c': 1.45, 'th': 0.12, 'up': V((1, 0, 0))}]
+    py = [{'le': V((x, yw, 1.05)), 'c': 1.25, 'th': 0.12, 'up': V((1, 0, 0))},
+          {'le': V((x, y - R * 0.85, 1.25)), 'c': 1.40, 'th': 0.12, 'up': V((1, 0, 0))}]
     parts.append(C.loft_airfoil(f'pylon_{s}', py, mats=[M['white']], m=12 if detail else 6))
     for p in parts:
         if p.type == 'MESH':
@@ -244,10 +248,10 @@ def build_nacelle(M, side, detail):
 def build_tail(M, m):
     w = [M['white']]
     ux = V((1, 0, 0))
-    _, yt0, _ = fuse_at(3.90)
-    fin = [{'le': V((0, yt0 - 0.08, 3.85)), 'c': 2.25, 'th': 0.11, 'up': ux},
-           {'le': V((0, 1.95, 4.95)), 'c': 1.62, 'th': 0.10, 'up': ux},
-           {'le': V((0, 3.22, 5.95)), 'c': 1.10, 'th': 0.10, 'up': ux}]
+    # 実機の写真：前縁は大きく後退し（上半分で約 56°）、付け根は背びれのように前へ伸びる。上端は高さ約 3.0（機体座標）
+    fin = [{'le': V((0, 0.92, 2.85)), 'c': 2.35, 'th': 0.11, 'up': ux},
+           {'le': V((0, 1.70, 4.04)), 'c': 1.76, 'th': 0.10, 'up': ux},
+           {'le': V((0, 2.98, 5.94)), 'c': 1.05, 'th': 0.09, 'up': ux}]
     hf = 0.68
     parts = [C.loft_airfoil('fin', fin, mats=w, m=m, f1=hf)]
     ha = fin[0]['le'] + V((0, 0.10, hf * fin[0]['c'])); hb = fin[-1]['le'] + V((0, -0.05, hf * fin[-1]['c']))
@@ -258,23 +262,23 @@ def build_tail(M, m):
     C.place_hinged(rud, ha, Matrix((xa, ya, za)).transposed().to_4x4())
     rud['control'] = 'rudder'
     parts.append(rud)
-    # T 尾翼の水平尾翼（垂直尾翼の上）と昇降舵
-    ys, zs = 3.22, 5.88
-    stab = lambda side: [{'le': V((0.0, ys, zs)), 'c': 1.20, 'th': 0.10}, {'le': V((side * 2.60, ys + 0.10, zs + 1.05)), 'c': 0.58, 'th': 0.09}]
+    # T 尾翼の水平尾翼と昇降舵。実機は垂直尾翼の上端より約 0.55 m 下に付き、その上に垂直尾翼の先が出る
+    ys, zs, cs = 2.44, 5.13, 1.32
+    stab = lambda side: [{'le': V((0.0, ys, zs)), 'c': cs, 'th': 0.10}, {'le': V((side * 2.55, ys + 0.06, 6.10)), 'c': 0.60, 'th': 0.09}]
     ef = 0.66
     for side in (-1, 1):
         parts.append(C.loft_airfoil('stab_' + ('R' if side > 0 else 'L'), stab(side), mats=w, m=m, f1=ef))
     est = stab(-1)[::-1] + stab(1)[1:]
-    eh = V((0, ys, zs + ef * 1.20))
+    eh = V((0, ys, zs + ef * cs))
     elev = C.loft_airfoil('elevator', est, mats=w, m=max(6, m // 2), f0=ef)
     C.place_hinged(elev, eh, C.hinge_frame(V((-1, ys, eh.z)), V((1, ys, eh.z))))
     elev['control'] = 'elevator'
     parts.append(elev)
     # 尾部の下の小さなストレーキ 2 枚
     for side in (-1, 1):
-        _, _, yb = fuse_at(4.9)
-        st = [{'le': V((side * 0.18, yb + 0.06, 4.55)), 'c': 0.95, 'th': 0.08, 'up': V((1, 0, 0))},
-              {'le': V((side * 0.42, yb - 0.30, 5.05)), 'c': 0.45, 'th': 0.08, 'up': V((1, 0, 0))}]
+        _, _, yb = fuse_at(4.5)
+        st = [{'le': V((side * 0.18, yb + 0.06, 4.15)), 'c': 0.95, 'th': 0.08, 'up': V((1, 0, 0))},
+              {'le': V((side * 0.42, yb - 0.30, 4.65)), 'c': 0.45, 'th': 0.08, 'up': V((1, 0, 0))}]
         parts.append(C.loft_airfoil('strake_' + ('R' if side > 0 else 'L'), st, mats=[M['silver']], m=max(6, m // 2)))
     for p in parts:
         if p.type == 'MESH':
@@ -331,7 +335,7 @@ def build_details(M, detail):
     if not detail:
         return parts
     # 操縦席の窓の中柱（風防の 2 枚の合わせ目）
-    pts = [fuse_point(z, math.pi / 2) + V((0, 0.006, 0)) for z in (-3.98, -3.70, -3.40)]
+    pts = [fuse_point(z, math.pi / 2) + V((0, 0.006, 0)) for z in (-4.00, -3.55, -3.05)]
     parts.append(C.tube('windshield_post', pts, 0.018, 6, M['frame']))
     # アンテナ（胴体の上下）と、ピトー管（機首の左右）
     for k, (z, top) in enumerate(((-1.2, True), (1.6, True), (0.2, False))):
@@ -368,30 +372,30 @@ def surface_features(S):
     up, down = N[:, 1] > 0.35, N[:, 1] < -0.3
     side = np.abs(N[:, 0]) > 0.55
     S.bugs(np.where(fu, 0.4, np.where(wing | nac, 0.8, 0.3)))
-    # 客室の窓（片側 4 枚、角の丸い小さめの四角）を濃い色で描く。左前は乗降口（エアステア）の扉
-    for zc in (-1.55, -0.70, 0.15, 1.00):
-        d = np.hypot(np.maximum(np.abs(z - zc) - 0.07, 0) / 0.09, np.maximum(np.abs(y - 0.30) - 0.09, 0) / 0.09)
+    # 客室の窓（片側 3 枚、角の丸い小さめの四角）を濃い色で描く。左前は乗降口（エアステア）の扉
+    for zc in (-1.48, -0.74, 0.00):          # 実機の写真：片側 3 枚、高さ約 0.6、幅 0.27・高さ 0.33 ほど
+        d = np.hypot(np.maximum(np.abs(z - zc) - 0.05, 0) / 0.09, np.maximum(np.abs(y - 0.59) - 0.08, 0) / 0.09)
         w = ss(1.06, 0.94, d) * fu * side
         S.paint((0.02, 0.025, 0.03), w, rough=0.05, height=-0.0004)
         S.line(d - 1.25, mask=fu * side, width=0.002)
     # 操縦席の窓のまわり：ガラスと同じ黒で窓の形を描く（ガラスの面のギザギザの縁を隠す）
-    S.paint((0.015, 0.02, 0.025), ss(-0.006, 0.006, win_d(z, y, N[:, 1])) * fu, rough=0.04)
+    S.paint((0.015, 0.02, 0.025), ss(-0.026, -0.014, win_d(z, y, N[:, 1])) * fu, rough=0.04)
     # 胴体の帯：機首の先から操縦席の窓の下を通って客室の窓の下を後ろへ、尾部で尾翼の付け根へ跳ね上がる紺の線
-    zk = [-5.95, -4.80, -3.60, -2.00, 2.20, 3.80, 5.00, 6.05]
-    yk = [-0.17, -0.12, -0.02, 0.00, 0.00, 0.12, 0.34, 0.47]
+    zk = [-5.95, -4.80, -3.60, -2.00, 2.20, 3.80, 4.80, 5.40]
+    yk = [-0.13, -0.06, 0.08, 0.12, 0.12, 0.30, 0.62, 0.85]
     yl = np.interp(z, zk, yk)
     band = ss(0.030, 0.022, np.abs(y - yl)) * fu * (np.abs(N[:, 1]) < 0.85)
     S.paint((0.02, 0.03, 0.09), band, rough=0.22)
     S.paint((0.02, 0.03, 0.09), ss(0.012, 0.008, np.abs(y - yl + 0.060)) * fu * (z > -4.5) * (np.abs(N[:, 1]) < 0.85), rough=0.22)
     door = fu & (x < 0) & side
-    dd = np.maximum(np.abs(z + 2.20) / 0.36, np.abs(y - 0.05) / 0.62)
+    dd = np.maximum(np.abs(z + 2.20) / 0.36, np.abs(y - 0.25) / 0.62)
     S.line(dd - 1.0, mask=door)
-    S.line(np.hypot(z + 2.20, y - 0.30) - 0.09, mask=door)          # 扉の窓
-    S.paint((0.02, 0.025, 0.03), door * ss(0.095, 0.085, np.hypot(z + 2.20, y - 0.30)), rough=0.05)
+    S.line(np.hypot(z + 2.20, y - 0.59) - 0.09, mask=door)          # 扉の窓
+    S.paint((0.02, 0.025, 0.03), door * ss(0.095, 0.085, np.hypot(z + 2.20, y - 0.59)), rough=0.05)
     # パネルライン：胴体の輪切りの継ぎ目、機首の点検口、主翼の燃料口
     for zz in (-4.3, -2.75, 2.45, 3.55, 4.6):
         S.line(z - zz, mask=fu)
-    S.line(np.abs(z + 4.9) - 0.30, mask=fu & side & (np.abs(y + 0.25) < 0.18))
+    S.line(np.abs(z + 4.9) - 0.30, mask=fu & side & (np.abs(y + 0.10) < 0.15))
     S.line(np.hypot(ax - 4.6, z - 0.15) - 0.05, mask=wing & up)
     # 主翼の上面の付け根の滑り止め（乗り降りはしないが整備で踏む所）は描かない。ナセルの排気のすすと前縁の除氷ブーツ（灰）
     zl = np.interp(ax, [w['x'] for w in WING], [w['z'] for w in WING])
@@ -413,8 +417,8 @@ def build(detail=True):
     fuse = build_fuselage(M, kc, kb, rows)
     objs = [fuse]
     # 並列複座：左席が機長（本人、pilot_1）、右席に副操縦士
-    objs += C.cabin(fuse, [('pilot_1', (-0.34, -0.30, -2.70), 'cloth', 'cap'), ('pilot_2', (0.34, -0.30, -2.70), 'cloth2', 'cap2')],
-                    [((0, 0.10, -3.40), 1.20, 0.30)], (CANOPY[0] - 0.4, CANOPY[1] + 0.6), detail)
+    objs += C.cabin(fuse, [('pilot_1', (-0.34, -0.12, -2.70), 'cloth', 'cap'), ('pilot_2', (0.34, -0.12, -2.70), 'cloth2', 'cap2')],
+                    [((0, 0.28, -3.40), 1.20, 0.30)], (CANOPY[0] - 0.4, CANOPY[1] + 0.6), detail)
     for side in (-1, 1):
         objs += build_wing(M, side, m, nspan)
         objs += build_nacelle(M, side, detail)
@@ -426,7 +430,7 @@ def build(detail=True):
             col.objects.link(o)
         if o.parent is None:
             o.parent = root
-    for name, p in (('eye_left', V((-0.34, 0.50, -2.82))), ('panel', V((0, 0.02, -3.38)))):
+    for name, p in (('eye_left', V((-0.34, 0.68, -2.82))), ('panel', V((0, 0.20, -3.38)))):
         e = bpy.data.objects.new(name, None); e.location = sim(*p); e.parent = root; col.objects.link(e)
     root['source'] = 'blender/aircraft/hondajet.py'
     root['span_m'] = 2 * WING[-1]['x']
