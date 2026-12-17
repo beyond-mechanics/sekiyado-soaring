@@ -59,8 +59,16 @@ func _init() -> void:
 	cam.current = true
 	get_root().size = Vector2i(1280, 800)
 	await process_frame
-	for v in VIEWS:
-		var p: Array = VIEWS[v]
+	# 操縦席の人を見る寄りの絵（目の位置を基準に）。引数 cabin でこれだけ撮る
+	var e := ac.eye
+	var views := VIEWS.duplicate()
+	views["cabin34"] = [e + Vector3(-1.9, 0.9, -2.6), e + Vector3(0.0, -0.25, 0.3), 34.0]
+	views["cabin_side"] = [e + Vector3(-3.2, 0.5, -0.2), e + Vector3(0.0, -0.3, 0.35), 34.0]
+	views["cabin_top"] = [e + Vector3(-0.6, 2.6, -1.4), e + Vector3(0.0, -0.3, 0.45), 40.0]
+	if a.has("cabin"):
+		views = {"cabin34": views.cabin34, "cabin_side": views.cabin_side, "cabin_top": views.cabin_top}
+	for v in views:
+		var p: Array = views[v]
 		cam.look_at_from_position(p[0], p[1])
 		cam.fov = p[2]
 		for i in 4:
