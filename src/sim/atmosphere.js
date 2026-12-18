@@ -1,5 +1,8 @@
-// 大気モデル：平均風（高度による変化）、乱気流、上昇気流（周囲の下降気流と風下への傾き付き）。
+// 大気モデル：平均風（高度による強さと向きの変化）、乱気流、上昇気流（周囲の下降気流と風下への傾き付き）。
 // 座標系：x=東, y=上, z=南（北は -z）。
+// v5.4：上昇気流は高さで強さと太さが変わる（地表近くは弱く細い、対流の層の中ほどで最大、雲底へ向けて弱まる）。
+//       風は高度とともに時計回りに向きを変え（北半球の摩擦層）、300 m より上でもゆっくり強まる。
+//       乱気流は、風による地表近くの乱れと、日射による対流の乱れの和（雲底より上は穏やか）。
 
 export const RHO = 1.225;
 export const G = 9.81;
@@ -29,6 +32,12 @@ export function diurnalFactor(hour) { return smooth((hour - 8.5) / 3) * smooth((
 // 時刻ごとの雲底（対地）[m]。朝は低く（約 700 m）、午後に上がる（約 1500 m）。
 export function cloudBaseForHour(hour) { return 700 + 800 * smooth((hour - 9) / 5); }
 
+// 対流の層の中での上昇気流の強さ（zeta＝対地高度／雲底）。地表近くは泡がまとまる前で弱く（0.4）、層の 35% で最大、
+// 60% を超えると雲底へ向けて 3 割弱まる。形は観測（Lenschow らの対流境界層の鉛直速度の分布）と滑空の経験則からの推定
+export function thermalStrength(zeta) { return (0.4 + 0.6 * smooth(zeta / 0.35)) * (1 - 0.3 * smooth((zeta - 0.6) / 0.3)); }
+// 上昇気流の太さ（半径の倍率）。地表近くは細く（0.55）、層の 40% で元の太さになる（推定）
+export function thermalWidth(zeta) { return 0.55 + 0.45 * smooth(zeta / 0.4); }
+
 // 寿命のある上昇気流の今の状態。period > 0 の気流は「生まれる→強まる→弱まって消える→少し休む」を繰り返し、
 // 生まれ直すたびに発生源のまわりで位置と強さが少し変わる。泡が昇るので、若い気流はまだ低い所にしか届かない。
 //   env：強さの倍率（0 なら今は止まっている）、ox/oz：発生源からのずれ [m]、top：届いている高さ（対地）[m]
@@ -50,15 +59,17 @@ export function thermalPhase(t, time, cloudBase, out = {}) {
 export class Atmosphere {
   // thermals：上昇気流の一覧（{x, z, r, w, period, t0}、省略時は練習用の固定 6 か所）
   // hour：時刻を与えると日射で強さが変わり、雲底も時刻から決まる（cloudBase を与えればそちらが優先）
-  constructor({ windSpeed = 0, windFrom = 0, thermalScale = 1, turbulence = 0.5, cloudBase, hour = null, thermals = null } = {}) {
+  // windVeer：地表から高度 1000 m までに風向が時計回りに変わる角度 [度]（陸上の摩擦層で 20〜30°。既定 20）
+  constructor({ windSpeed = 0, windFrom = 0, thermalScale = 1, turbulence = 0.5, cloudBase, hour = null, thermals = null, windVeer = 20 } = {}) {
     this.windSpeed = windSpeed;
-    this.windFrom = windFrom * Math.PI / 180; // 風が吹いてくる方位
+    this.windFrom = windFrom * Math.PI / 180; // 風が吹いてくる方位（地表）
+    this.veer = windVeer * Math.PI / 180;
     this.thermalScale = thermalScale;
     this.turbulence = turbulence;
     this.hour = hour;
     this.diurnal = hour == null ? 1 : diurnalFactor(hour);
     this.cloudBase = cloudBase ?? (hour == null ? 1350 : cloudBaseForHour(hour));
-    // 吹いていく方向の単位ベクトル
+    // 吹いていく方向の単位ベクトル（地表）
     const to = this.windFrom + Math.PI;
     this.wdx = Math.sin(to); this.wdz = -Math.cos(to);
     const k = thermalScale * this.diurnal;
@@ -69,16 +80,19 @@ export class Atmosphere {
   // 上昇気流の今の状態（雲や表示用）
   phase(t, time, out = {}) { return thermalPhase(t, time, this.cloudBase, out); }
 
-  // 高度（対地）での平均風の倍率：対数則、10m で 1.0、300m 以上で約 1.6
+  // 高度（対地）での平均風の倍率：対数則、10 m で 1.0、300 m で約 1.6。その上は 1000 m ごとに +0.25（2300 m まで）
   profile(agl) {
     const z0 = 0.05, h = Math.max(1, Math.min(300, agl));
-    return Math.log(h / z0) / Math.log(10 / z0);
+    return Math.log(h / z0) / Math.log(10 / z0) + 0.00025 * Math.max(0, Math.min(2000, agl - 300));
   }
 
-  // 上昇気流中心は風に流されて高度とともに風下へずれる
+  // 高度（対地）での風が吹いていく方位 [rad]。地表から 1000 m までに veer だけ時計回りに変わる
+  windTo(agl) { return this.windFrom + Math.PI + this.veer * smooth(agl / 1000); }
+
+  // 上昇気流中心は風に流されて高度とともに風下へずれる（向きは、そこまで昇る間の平均として半分の高さの風向）
   thermalCenter(t, agl) {
-    const drift = this.windSpeed * this.profile(agl) * agl / 2.5;
-    return [t.x + this.wdx * drift, t.z + this.wdz * drift];
+    const drift = this.windSpeed * this.profile(agl) * agl / 2.5, to = this.windTo(agl * 0.5);
+    return [t.x + Math.sin(to) * drift, t.z - Math.cos(to) * drift];
   }
 
   // 上昇気流の鉛直速度 [m/s]
@@ -88,36 +102,45 @@ export class Atmosphere {
     const ramp = Math.min(1, Math.max(0, agl) / 160);
     const top = 1 - smooth((agl - this.cloudBase * 0.82) / (this.cloudBase * 0.18));
     if (top <= 0) return 0;
+    const zeta = Math.max(0, agl) / this.cloudBase, strength = thermalStrength(zeta), width = thermalWidth(zeta);
     const ph = this._ph;
     for (const t of this.thermals) {
       const [cx, cz] = this.thermalCenter(t, agl);
       thermalPhase(t, time, this.cloudBase, ph);
       if (ph.env <= 0) continue;
-      const d = Math.hypot(x - cx - ph.ox, z - cz - ph.oz);
-      if (d > t.r * 3.2) continue;
+      const d = Math.hypot(x - cx - ph.ox, z - cz - ph.oz), r = t.r * width;
+      if (d > r * 3.2) continue;
       // 泡の先端より上にはまだ届いていない
       const reach = ph.top === Infinity ? 1 : 1 - smooth((agl - ph.top) / 150);
       if (reach <= 0) continue;
-      const core = Math.exp(-(d * d) / (t.r * t.r));
-      const ring = Math.exp(-((d - 1.7 * t.r) ** 2) / ((0.55 * t.r) ** 2));
-      w += t.w * ph.env * reach * (core - 0.32 * ring);
+      const core = Math.exp(-(d * d) / (r * r));
+      const ring = Math.exp(-((d - 1.7 * r) ** 2) / ((0.55 * r) ** 2));
+      w += t.w * strength * ph.env * reach * (core - 0.32 * ring);
     }
     // 熱的な一般沈下（気流のない場所はわずかに下降）
     return (w - 0.12 * this.thermalScale * this.diurnal) * ramp * top;
   }
 
+  // 乱気流の強さ（設定 turbulence に掛ける前の値）：静かな空気の乱れ 0.12 ＋ 風による地表近くの乱れ（高さ 300 m で 1/e）
+  // ＋ 日射による対流の乱れ（雲底から 200 m 上で 3 割に）。係数は体感に合わせた推定
+  gustiness(agl) {
+    const mech = 0.1 * this.windSpeed * Math.exp(-agl / 300);
+    const conv = 0.3 * Math.min(1.5, this.thermalScale * this.diurnal) * (1 - 0.7 * smooth((agl - this.cloudBase) / 200));
+    return 0.12 + mech + conv;
+  }
+
   // 位置 (x, y, z) と対地高度 agl における風ベクトル（大気の速度）
   wind(x, z, agl, time, out) {
-    const m = this.windSpeed * this.profile(agl);
-    const turb = this.turbulence * (0.35 + 0.08 * this.windSpeed) * (agl < 2 ? 0.2 : 1);
+    const m = this.windSpeed * this.profile(agl), to = this.windTo(agl);
+    const turb = this.turbulence * this.gustiness(agl) * (agl < 2 ? 0.2 : 1);
     const nx = noise1(time * 0.9 + x * 0.004, 1) * 0.6 + noise1(time * 2.7 + z * 0.01, 2) * 0.4;
     const nz = noise1(time * 0.8 + z * 0.004, 3) * 0.6 + noise1(time * 2.3 + x * 0.01, 4) * 0.4;
     const ny = noise1(time * 1.1 + (x + z) * 0.006, 5) * 0.7 + noise1(time * 3.1, 6) * 0.3;
     const lift = this.lift(x, z, agl, time);
     // 上昇気流の中は乱れが強い
     const tb = turb * (1 + Math.min(1.5, Math.abs(lift) * 0.35));
-    out.x = this.wdx * m + nx * tb;
-    out.z = this.wdz * m + nz * tb;
+    out.x = Math.sin(to) * m + nx * tb;
+    out.z = -Math.cos(to) * m + nz * tb;
     out.y = lift + ny * tb * 0.8 * Math.min(1, agl / 30);
     out.lift = lift;
     // 突風で左右の翼の揚力がずれて機体が揺すられる（ロール速度 [rad/s] として与える）

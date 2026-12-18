@@ -6,7 +6,8 @@ extends SceneTree
 
 const NAMES := ["glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "extra_takeoff_dash",
 	"shinden_takeoff_climb", "hondajet_takeoff_flaps", "hondajet_high_cruise", "extra_roll_loop",
-	"aerotow_release", "winch_assist", "winch_manual_release", "thermal_lifecycle"]
+	"aerotow_release", "winch_assist", "winch_manual_release", "thermal_lifecycle",
+	"spin_recovery", "final_turn_spin", "spin_assist", "crosswind_landing", "hard_landing_bounce", "dimona_crosswind_landing", "ballast_glide", "wind_shear_descent"]
 # 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]（UE5 版の C++ と同じ基準）
 const TOL_POS := 0.05
 const TOL_VEL := 0.01
@@ -52,7 +53,7 @@ func _load_scenario(file: String) -> Dictionary:
 				var v := []
 				for i in t.size() - 2:
 					v.append(_num(t[i + 2]))
-				while v.size() < 9:
+				while v.size() < 10:
 					v.append(NAN)
 				sc.segs.append({"step": t[1].to_int(), "v": v})
 	return sc
@@ -124,6 +125,7 @@ func _run(dir: String, name: String) -> bool:
 			if not is_nan(v[1]): input.pitch = v[1]
 			if not is_nan(v[2]): input.yaw = v[2]
 			if not is_nan(v[3]): s.brake = v[3]
+			if not is_nan(v[9]): s.ballast = v[9]
 			if not is_nan(v[4]): FlightModel.clamp_trim(s, v[4])
 			if not is_nan(v[5]): s.engine_on = v[5] != 0.0
 			if not is_nan(v[6]): s.throttle = v[6]

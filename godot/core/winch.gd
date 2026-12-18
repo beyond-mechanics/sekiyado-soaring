@@ -69,7 +69,7 @@ static func step(w: State, s: FlightModel.State, dt: float) -> Vector3:
 	cmd *= 1.0 - 0.75 * _smooth((w.angle - 45.0 * PI / 180.0) / (20.0 * PI / 180.0))
 	var rate := 0.6 if w.time < 2.0 else 1.2
 	w.throttle += maxf(-rate * dt, minf(rate * dt, cmd - w.throttle))
-	var tmax := MAX_TENSION_G * s.a.mass * Atmo.G
+	var tmax := MAX_TENSION_G * (s.a.mass + s.ballast) * Atmo.G
 	var T := w.throttle * minf(tmax, POWER / maxf(1.0, w.reel_speed))
 	w.tension = T
 	return Vector3(ux * T, uy * T, uz * T)
@@ -90,7 +90,7 @@ static func release(w: State, s: FlightModel.State, reason: String) -> bool:
 static func pitch_bias(w: State, s: FlightModel.State) -> float:
 	if w == null or not w.attached:
 		return 0.0
-	var k := w.tension / (MAX_TENSION_G * s.a.mass * Atmo.G)
+	var k := w.tension / (MAX_TENSION_G * (s.a.mass + s.ballast) * Atmo.G)
 	return k * (0.45 if s.on_ground else 0.08)
 
 

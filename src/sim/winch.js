@@ -47,7 +47,7 @@ export function stepWinch(w, s, dt, out) {
   const rate = w.time < 2 ? 0.6 : 1.2;
   w.throttle += Math.max(-rate * dt, Math.min(rate * dt, cmd - w.throttle));
   // エンジン特性：張力 = min(最大張力, 出力 / 巻き取り速度)
-  const Tmax = WINCH.maxTensionG * s.a.mass * G;
+  const Tmax = WINCH.maxTensionG * (s.a.mass + s.ballast) * G;
   const T = w.throttle * Math.min(Tmax, WINCH.power / Math.max(1, w.reelSpeed));
   w.tension = T;
   out.x = ux * T; out.y = uy * T; out.z = uz * T;
@@ -64,7 +64,7 @@ export function releaseWinch(w, s, reason) {
 // 重心フックなので、索に引かれると機首が上がろうとする（地上滑走中は強く、浮いた後は弱く）。スティック前後の入力に足す
 export function winchPitchBias(w, s) {
   if (!w?.attached) return 0;
-  const k = w.tension / (WINCH.maxTensionG * s.a.mass * G);
+  const k = w.tension / (WINCH.maxTensionG * (s.a.mass + s.ballast) * G);
   return k * (s.onGround ? 0.45 : 0.08);
 }
 
