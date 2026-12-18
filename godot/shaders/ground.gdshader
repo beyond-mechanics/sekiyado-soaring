@@ -52,6 +52,7 @@ float lc_forest(vec2 p) {
 	float d = float(int(round(texelFetch(lc_mid, i + ivec2(1, 1), 0).r * 255.0)) == 10);
 	return smoothstep(0.05, 0.5, mix(mix(a, b, t.x), mix(c, d, t.x), t.y));
 }
+#include "city_lights.gdshaderinc"
 // 雲の影（clouds.gd の影マップ。1 = 雲の影の中）
 uniform sampler2D cloud_shadow : filter_linear, repeat_disable;
 uniform vec3 cloud_rect = vec3(-30000.0, -30000.0, 0.0);   // x, z の左上と 1/幅
@@ -240,4 +241,7 @@ void fragment() {
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = c * (1.0 - 0.38 * cs);
 	ROUGHNESS = 0.95;
+	if (city_night > 0.002 && lc_on > 0.5) {
+		EMISSION = city_lights(world_pos.xz, cl_built(lc_mid, (world_pos.xz + lc_half) / (2.0 * lc_half)));
+	}
 }

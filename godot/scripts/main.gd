@@ -23,6 +23,7 @@ var photo_stream2: PhotoStream = null   # 機体のすぐ周りの約 2 m/画素
 var auto_scenery: AutoScenery = null
 var gsi_buildings: GsiBuildings = null
 var city_skyline: CitySkyline = null
+var road_traffic: RoadTraffic = null   # 道路を走る車
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -153,7 +154,7 @@ func _ready() -> void:
 		# 都心・大宮などの街並みと関東の高い建物（OSM の実際の高さ）、スカイツリー・東京タワー
 		city_skyline = CitySkyline.new()
 		city_skyline.name = "CitySkyline"
-		city_skyline.setup(terrain, bmat, int(settings.quality))
+		city_skyline.setup(terrain, int(settings.quality))
 		add_child(city_skyline)
 		city_skyline.hide_baked(scenery)
 		gsi_buildings.skyline = city_skyline
@@ -165,6 +166,12 @@ func _ready() -> void:
 		auto_scenery.setup(terrain, photo_stream, scenery, int(settings.quality))
 		auto_scenery.buildings = gsi_buildings
 		add_child(auto_scenery)
+	# 道路を走る車（8 km 四方の幹線。画質「軽量」は無し）
+	if not shot_args.has("nocars"):
+		road_traffic = RoadTraffic.new()
+		road_traffic.name = "RoadTraffic"
+		road_traffic.setup(terrain, int(settings.quality))
+		add_child(road_traffic)
 	grass = GrassField.new()
 	grass.name = "Grass"
 	grass.setup(terrain)
@@ -356,6 +363,16 @@ func _apply_golden() -> void:
 		m.set_shader_parameter("sun_col", sc)
 		m.set_shader_parameter("sky_top", Vector3(top.r, top.g, top.b))
 		m.set_shader_parameter("sky_horizon", Vector3(hz.r, hz.g, hz.b))
+	# 街の灯り（地面の市街地に街灯・家の明かり）
+	var night := CitySkyline.night_level(_twilight, low)
+	for m in mats:
+		m.set_shader_parameter("city_night", night)
+		m.set_shader_parameter("city_gain", 1.0 / maxf(0.5, env.tonemap_exposure))
+	if road_traffic:
+		road_traffic.set_night(night, env.tonemap_exposure)
+	# 街並み：窓の明かり・航空障害灯・ガラスに映る空
+	if city_skyline:
+		city_skyline.set_light(_twilight, low, env.fog_density, env.tonemap_exposure, top, hz)
 
 
 func _build_props() -> void:
@@ -917,6 +934,8 @@ func _process(dt: float) -> void:
 	clouds.update(s.time, dt)
 	_update_socks()
 	traffic.update(s.time, dt if active and not paused else 0.0)
+	if road_traffic:
+		road_traffic.update(dt if not paused else 0.0)
 	var tp := traffic.positions()
 	mini_map.traffic = tp
 	if cockpits.has(s.type) and cockpits[s.type].screens:
@@ -1448,6 +1467,8 @@ func _screenshot_tick(dt: float) -> void:
 			print("gsi buildings=", gsi_buildings.total)
 		if city_skyline:
 			print("city skyline=", city_skyline.count, " meshes=", city_skyline.get_child_count())
+		if road_traffic:
+			print("road traffic cars=", road_traffic.count(), " ways=", road_traffic.ways.size())
 		if auto_scenery:
 			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
 		if shot_args.has("dbgtraffic"):

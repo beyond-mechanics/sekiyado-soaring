@@ -15,6 +15,10 @@
 | `scripts/photo_stream.gd` | 機体の周り（約 8〜16 km 四方）の航空写真を、飛行中に地理院タイル（ズーム 15、約 4 m/画素。すぐ周りの 3〜4 km 四方はズーム 16、約 2 m/画素）から取得して差し込む。取得したタイルは `user://gsi_cache/` に保存。メニューの「8 km より外の航空写真」で切れる |
 | `scripts/gsi_buildings.gd` | 8 km 四方の外の建物を、国土地理院の最適化ベクトルタイル（建築物、ズーム 16）から飛行中に取得し、実際の形で立体にする（壁・窓・屋根の作り方は 8 km 四方の中と同じ。高さは種類と面積から推定）。試験用の見本は `tests/fixtures/gsi/`（`tools/fetch_gsi_samples.py`） |
 | `scripts/city_skyline.gd` | 都心・大宮・横浜などの街並み（4 階以上）と関東一円の高い建物（25 m・8 階以上）・駅舎を、OpenStreetMap の実際の輪郭と高さで描く（`data/kanto/skyline.bin`、`tools/fetch_skyline.py` を Actions `fetch-skyline.yml` で）。高層は画質に応じて 20〜70 km 先まで見える。東京スカイツリー・東京タワーは形を作って置く。同じ建物は `gsi_buildings.gd` では作らない |
+| `shaders/city.gdshader`・`shaders/city_beacon.gdshader` | 上の街並みの外壁。壁の寸法（m）から階・窓割りを式で描く（事務所・ガラス張り・集合住宅のベランダ・横連窓・窓なしの 5 種。建物ごとに色と窓割りが変わる）。遠くでは窓の模様を平均の色へ溶かしてちらつきを防ぐ。ガラスは空の色を式で映す。夕方は部屋ごとに窓明かりが灯り、高さ 60 m 以上には航空障害灯（赤の不動・明滅、150 m 以上は白の閃光）が付く。100 m 以上の屋上にはヘリポートの標識 |
+| `shaders/city_lights.gdshaderinc` | 夕方、土地被覆の「市街地」に街の明かりを式で灯す（`ground.gdshader`・`far.gdshader` から使う） |
+| `scripts/road_traffic.gd`・`shaders/car.gdshader` | 8 km 四方の国道・県道など約 180 km を走る車（乗用車とトラック、左側通行、橋の上は桁の高さ）。道路の線は `data/roads.json`（`tools/build_roads.mjs` が `assets/data/osm.json` から作る。© OpenStreetMap contributors）。夕方は前照灯と尾灯が光る。画質「軽量」と `--nocars` では出さない |
+| `tools/city_lab.gd` | 街並みだけを素早く描いて確かめる道具（`godot --path godot -s tools/city_lab.gd -- --out=a.png --pos=x,z --alt= --yaw= --pitch= --hour=`） |
 | `scripts/auto_scenery.gd` | 8 km 四方の外に、土地被覆と航空写真の色から木（通信できないときは家も）を自動で置く（機体の周り 1.2〜3.5 km） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |

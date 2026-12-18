@@ -16,6 +16,7 @@ uniform vec3 c80 = vec3(0.0481, 0.0615, 0.0846);  // 水面
 uniform vec3 c90 = vec3(0.1385, 0.1385, 0.0975);  // 湿地
 
 varying vec3 world_pos;
+#include "city_lights.gdshaderinc"
 // 最遠景（土地被覆の外側、±400 km）：標高から色を決める（海・平地・山の森・高い山の雪）
 uniform float outer_on = 0.0;
 // 遠くの水面（霞ヶ浦・東京湾・太平洋・川）：空を映し、太陽の方向はきらめく
@@ -232,4 +233,16 @@ void fragment() {
 	float cs = cloud_shadow_on * texture(cloud_shadow, (world_pos.xz - cloud_rect.xy) * cloud_rect.z).r;
 	ALBEDO = col * (1.0 - 0.38 * cs);
 	ROUGHNESS = 1.0;
+	if (city_night > 0.002) {
+		// 街の灯り（土地被覆が市街地の所）
+		float built;
+		if (abs(p.x) < lc_half.x && abs(p.y) < lc_half.x) {
+			built = cl_built(lc_mid, (p + lc_half.x) / (2.0 * lc_half.x));
+		} else if (abs(p.x) < lc_half.y && abs(p.y) < lc_half.y) {
+			built = cl_built(lc_far, (p + lc_half.y) / (2.0 * lc_half.y));
+		} else {
+			built = 0.0;
+		}
+		EMISSION = city_lights(p, built * (1.0 - wf));
+	}
 }
