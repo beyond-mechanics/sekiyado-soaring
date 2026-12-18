@@ -65,7 +65,7 @@ static func aircraft(type: String) -> Aircraft:
 		v = {"name": "SUPER DIMONA TC100", "mass": 770, "S": 15.3, "span": 16.3, "CLa": 5.3, "alpha0": -0.04, "CLmax": 1.75,
 			"CD0": 0.016, "k": 0.0215, "CLhi": 1.1, "kHi": 0.03, "CLlo": 0.35, "kLo": 0.02, "CDbrake": 0.07, "trim": 28, "vne": 72, "gearH": 1.25, "groundAlpha": 0.02,
 			"mu": 0.06, "brakeMu": 0.35, "rollRate": 0.6, "rollTau": 0.4, "power": 73500, "propEff": 0.58, "staticThrust": 2100,
-			"spinRate": 1.35, "brakeLift": 0.1, "loopGain": 0.035}
+			"spinRate": 1.35, "brakeLift": 0.1, "loopGain": -0.05}
 	elif type == "extra":
 		# Extra 330LX（曲技機、315 hp）。src/sim/flight.js の AIRCRAFT.extra と同じ値
 		v = {"name": "Extra 330LX（曲技機）", "mass": 870, "S": 10.7, "span": 7.5, "CLa": 4.6, "alpha0": 0.0, "CLmax": 1.25,

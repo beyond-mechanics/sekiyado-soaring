@@ -15,7 +15,7 @@ const AircraftParams& DimonaParams() {
   static const AircraftParams p{ "dimona", "SUPER DIMONA TC100", 770, 15.3, 16.3, 5.3, -0.04, 1.75,
     0.016, 0.0215, 0.07, 28, 72, 1.25, 0.02, 0.06, 0.35, 0.6, 73500, 0.58, 2100,
     0.4, 1.1, 0.03, 0.35, 0.02,
-    1.35, 0.1, false, 0, 0.035, 0 };
+    1.35, 0.1, false, 0, -0.05, 0 };
   return p;
 }
 double ProfileCD(const AircraftParams& a, double CL) {

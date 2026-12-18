@@ -16,7 +16,7 @@ import { RHO, G, airDensity } from './atmosphere.js';
 //   spinRate：自転（スピン）の旋転の速さの目安 [rad/s]。0 なら自転しない（T 尾翼のビジネスジェットは失速警報・スティックプッシャーで守られる）
 //   brakeLift：エアブレーキ全開で失う揚力の割合（翼上面のスポイラー型。失速速度が数 % 上がる）
 //   monoWheel：主輪が 1 個（グライダー）。地上では補助翼で翼を水平に保つ。tipAngle：翼端が地面に着く傾き [rad]
-//   loopGain：接地・滑走で横滑りしたときの偏揺れ [rad/s per m/s]。正＝主輪が重心より前（尾輪式・グライダー）で、機首が進む向きから離れていく
+//   loopGain：接地・滑走で横滑りしたときの偏揺れ [rad/s per m/s]。正＝主輪が重心より前（尾輪式・グライダー。負＝前輪式で、Dimona TC・震電・ホンダジェット）で、機首が進む向きから離れていく
 //             （グラウンドループ）。負＝前輪式で、進む向きへ戻る
 //   ballastMax：水バラストの最大量 [kg]（Duo Discus T の最大全備 700 kg − 複座 620 kg）
 export const AIRCRAFT = {
@@ -30,7 +30,7 @@ export const AIRCRAFT = {
     name: 'SUPER DIMONA TC100', mass: 770, S: 15.3, span: 16.3, CLa: 5.3, alpha0: -0.04, CLmax: 1.75,
     CD0: 0.016, k: 0.0215, CLhi: 1.1, kHi: 0.03, CLlo: 0.35, kLo: 0.02, CDbrake: 0.07, trim: 28, vne: 72, gearH: 1.25, groundAlpha: 0.02,
     mu: 0.06, brakeMu: 0.35, rollRate: 0.6, rollTau: 0.4, power: 73500, propEff: 0.58, staticThrust: 2100,
-    spinRate: 1.35, brakeLift: 0.1, loopGain: 0.035
+    spinRate: 1.35, brakeLift: 0.1, loopGain: -0.05
   },
   // Extra 330LX（タンデム複座の曲技機、Lycoming AEIO-580 315 hp）：翼幅 7.5 m、翼面積 10.7 m²、2 名で約 870 kg、対称翼。
   //   失速 約 115 km/h、水平最大 約 340 km/h、VNE 407 km/h、ロール 200°/s 程度（実機は 400°/s 超、キーボードで扱える速さに）。
