@@ -23,6 +23,7 @@ var photo_stream2: PhotoStream = null   # 機体のすぐ周りの約 2 m/画素
 var auto_scenery: AutoScenery = null
 var gsi_buildings: GsiBuildings = null
 var city_skyline: CitySkyline = null
+var road_traffic: RoadTraffic = null   # 道路を走る車
 var clouds: Clouds
 var volume_clouds: VolumeClouds
 var atmo: Atmo
@@ -72,6 +73,12 @@ var look := Vector3(0, 0, 1)   # 視点の向き（yaw, pitch）とズーム
 var dragging := false
 var _turn_look := 0.0   # 旋回側へ向ける顔の向き [rad]
 var ctl := FlightModel.Input3.new()
+# 滑翔の道具：マクレディ値（1／2 キー）、水バラスト（T キー。地上で積む、空中で捨てる）、空気の上下（ネットー）のならし
+var mc := 1.0
+var ballast_fill := false
+var ballast_dump := false
+var _netto := 0.0
+var _spin_note := -1.0   # 自転に入ったことを知らせた時刻
 var brake_target := 0.0   # エアブレーキのレバーの目標（B で全開・全閉、A/Q で少しずつ。実機のように途中の開度で降下角を調整）
 var flash_text := ""
 var flash_until := 0.0
@@ -153,7 +160,7 @@ func _ready() -> void:
 		# 都心・大宮などの街並みと関東の高い建物（OSM の実際の高さ）、スカイツリー・東京タワー
 		city_skyline = CitySkyline.new()
 		city_skyline.name = "CitySkyline"
-		city_skyline.setup(terrain, bmat, int(settings.quality))
+		city_skyline.setup(terrain, int(settings.quality))
 		add_child(city_skyline)
 		city_skyline.hide_baked(scenery)
 		gsi_buildings.skyline = city_skyline
@@ -165,6 +172,12 @@ func _ready() -> void:
 		auto_scenery.setup(terrain, photo_stream, scenery, int(settings.quality))
 		auto_scenery.buildings = gsi_buildings
 		add_child(auto_scenery)
+	# 道路を走る車（8 km 四方の幹線。画質「軽量」は無し）
+	if not shot_args.has("nocars"):
+		road_traffic = RoadTraffic.new()
+		road_traffic.name = "RoadTraffic"
+		road_traffic.setup(terrain, int(settings.quality))
+		add_child(road_traffic)
 	grass = GrassField.new()
 	grass.name = "Grass"
 	grass.setup(terrain)
@@ -356,6 +369,16 @@ func _apply_golden() -> void:
 		m.set_shader_parameter("sun_col", sc)
 		m.set_shader_parameter("sky_top", Vector3(top.r, top.g, top.b))
 		m.set_shader_parameter("sky_horizon", Vector3(hz.r, hz.g, hz.b))
+	# 街の灯り（地面の市街地に街灯・家の明かり）
+	var night := CitySkyline.night_level(_twilight, low)
+	for m in mats:
+		m.set_shader_parameter("city_night", night)
+		m.set_shader_parameter("city_gain", 1.0 / maxf(0.5, env.tonemap_exposure))
+	if road_traffic:
+		road_traffic.set_night(night, env.tonemap_exposure)
+	# 街並み：窓の明かり・航空障害灯・ガラスに映る空
+	if city_skyline:
+		city_skyline.set_light(_twilight, low, env.fog_density, env.tonemap_exposure, top, hz)
 
 
 func _build_props() -> void:
@@ -435,7 +458,8 @@ func _build_props() -> void:
 
 func _apply_weather() -> void:
 	var natural: bool = settings.thermal_mode == "natural"
-	var thermals = ThermalSources.generate(terrain, float(shot_args.seed) if shot_args.has("seed") else fmod(Time.get_unix_time_from_system(), 100000.0)) if natural else null
+	var thermals = ThermalSources.generate(terrain, float(shot_args.seed) if shot_args.has("seed") else fmod(Time.get_unix_time_from_system(), 100000.0),
+		float(settings.wind_speed), float(settings.wind_dir), Atmo.cloud_base_for_hour(float(settings.hour))) if natural else null
 	var cfg := {"wind_speed": settings.wind_speed, "wind_from": settings.wind_dir, "thermal_scale": settings.thermals, "turbulence": settings.turbulence}
 	if natural:
 		cfg.hour = settings.hour
@@ -520,6 +544,13 @@ func reset_flight(fly: bool) -> void:
 	var a := FlightModel.aircraft(type)
 	var y := terrain.height(x, z) + a.gearH + (0.0 if on_ground else (110.0 if mode == "approach" else 220.0 if mode == "pattern" else float(shot_args.get("alt", "600"))))
 	s = FlightModel.create_state(type, x, y, z, heading, on_ground)
+	# 水バラスト：前のフライトで積んでいたら、同じように積んで始める
+	ballast_dump = false
+	_spin_note = -1.0
+	_netto = 0.0
+	if ballast_fill and s.a.ballastMax > 0.0:
+		s.ballast = s.a.ballastMax
+		FlightModel.clamp_trim(s, s.trim)
 	brake_target = 0.0
 	track.clear()
 	_track_t = 0.0
@@ -531,8 +562,12 @@ func reset_flight(fly: bool) -> void:
 		if flapped and mode == "approach":
 			s.brake = 0.6
 			brake_target = 0.6
-			v_app = sqrt(2.0 * s.a.mass * FlightModel.G / (FlightModel.RHO * s.a.S * (s.a.CLmax + 0.6 * s.a.flapCL))) * 1.4
+			v_app = sqrt(2.0 * FlightModel.total_mass(s) * FlightModel.G / (FlightModel.RHO * s.a.S * (s.a.CLmax + 0.6 * s.a.flapCL))) * 1.4
 		FlightModel.launch(s, v_app if mode == "approach" else s.trim)
+		# 空中スタートは対気速度で始める（その高さの風に乗せる）。風が強い日に、追い風で失速しかけたり向かい風で跳ね上がったりしていた
+		var w0 := atmo.mean_wind(maxf(0.0, y - terrain.height(x, z) - a.gearH))
+		s.vx += w0.x
+		s.vz += w0.y
 	if s.a.power > 0.0:
 		s.engine_on = on_ground or type != "dimona"   # モーターグライダー以外は空中でもエンジンをかけたまま
 		if not on_ground and type in ["shinden", "hondajet"]:
@@ -611,6 +646,17 @@ func _physics_process(dt: float) -> void:
 		FlightModel.step(s, ctl, dt, atmo, height, settings.assist)
 		if tow != null:
 			Tow.step_departure(tow, dt)
+	# 水バラストを捨てる（毎秒約 0.65 kg。80 kg で約 2 分）
+	if ballast_dump and s.ballast > 0.0:
+		s.ballast = maxf(0.0, s.ballast - 0.65 * dt)
+		if s.ballast == 0.0:
+			ballast_dump = false
+			_flash("水バラストを捨て終わりました")
+	_netto = lerpf(_netto, s.lift, minf(1.0, dt / 2.0))
+	# 自転（スピン）に入ったら一度だけ回復の手順を知らせる
+	if not s.on_ground and absf(s.spin) > 0.6 and s.time - _spin_note > 8.0:
+		_spin_note = s.time
+		_flash("スピン！ %sラダーを踏み、操縦桿を前へ。回転が止まったらラダーを戻して引き起こし" % ("左（Z）" if s.spin > 0.0 else "右（X）"), 5.0)
 	var fig := judge.step(s, dt)
 	if fig != "":
 		_flash(fig, 5.0)
@@ -766,6 +812,22 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
 			FlightModel.clamp_trim(s, s.trim + (1.39 if key == KEY_BRACKETRIGHT else -1.39))
 			_flash("トリム " + _spd(s.trim))
+		KEY_1, KEY_2:
+			mc = clampf(mc + (0.5 if key == KEY_2 else -0.5), 0.0, 4.0)
+			_flash("マクレディ値 %.1f m/s（次の上昇気流で見込む上昇率。大きいほど速く飛ぶ）" % mc, 2.5)
+		KEY_T:
+			if s.a.ballastMax <= 0.0:
+				_flash("この機体に水バラストはありません")
+			elif s.on_ground and not s.has_flown:
+				ballast_fill = s.ballast <= 0.0
+				s.ballast = s.a.ballastMax if ballast_fill else 0.0
+				FlightModel.clamp_trim(s, s.trim)
+				_flash("水バラスト %d kg を積みました（全備 %d kg。速く飛ぶ日向け。着陸前に T で捨てる）" % [roundi(s.ballast), roundi(FlightModel.total_mass(s))] if ballast_fill else "水バラストなし", 3.0)
+			elif s.ballast > 0.0:
+				ballast_dump = not ballast_dump
+				_flash("水バラストを捨てています（約 2 分）" if ballast_dump else "水バラストの放出を止めました")
+			else:
+				_flash("水バラストは地上（発航前）で積みます")
 		KEY_M:
 			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
 		KEY_V:
@@ -834,13 +896,30 @@ func _evaluate() -> void:
 		return
 	var where := "滑走路内（中心線から %d m、北端から %d m）" % [roundi(absf(td.cross)), roundi(750.0 - td.along)] if td.on_runway else "滑走路の外（場外着陸）"
 	var grade := "場外着陸" if not td.on_runway else ("ナイスランディング" if vs < 1.0 else ("着陸成功" if vs < 2.0 else "ハードランディング"))
+	# 接地と滑走の様子：跳ねた回数、偏流（機首と進む向きのずれ）、グラウンドループ、翼端の接地
+	var notes := PackedStringArray()
+	var looped: bool = td.swing > 0.52
+	if looped:
+		grade = "グラウンドループ"
+		notes.append("滑走中に機首が %d° 振られました。接地の前にラダーで機首を進む向きに合わせ、接地後もラダーでまっすぐを保ちましょう" % roundi(rad_to_deg(td.swing)))
+	if td.bounces > 0:
+		if not looped and td.on_runway and grade != "ハードランディング":
+			grade = "バウンド"
+		notes.append("%d 回跳ねました（接地の沈下率が大きい）。跳ねたら操縦桿を押さずに姿勢を保ち、もう一度ゆっくり降ろします" % td.bounces)
+	if absf(td.drift) > 0.07:
+		notes.append("接地時の偏流 %d°（機首が進む向きの%s）。横風では風上の翼を少し下げ、反対のラダーで機首を滑走路に合わせます" % [roundi(rad_to_deg(absf(td.drift))), "左" if td.drift > 0.0 else "右"])
+	if td.wing_drag and not looped:
+		notes.append("まだ速いうちに翼端が地面に着きました。止まるまで補助翼で翼を水平に保ちましょう")
+	if s.ballast > 20.0:
+		notes.append("水バラスト %d kg を積んだまま着陸しました（実機では着陸前に捨てます）" % roundi(s.ballast))
 	var pat := pattern_guide.summary()
 	if td.on_runway and str(settings.pattern) != "off":
 		# 接地目標（北端から 150 m）との差。RWY 18 は南向きなので along が大きいほど手前
 		var aim: float = PatternGuide.POINTS[4].along
 		var dd: float = td.along - aim
 		pat += ("\n" if pat != "" else "") + ("接地目標どおり" if absf(dd) < 15.0 else "接地目標の %d m %s" % [roundi(absf(dd)), "手前" if dd > 0.0 else "先"])
-	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s%s" % [where, roundi(td.speed * 3.6), vs, t, ("\n" + pat) if pat != "" else ""])
+	_finish(grade, "接地 %s / 接地速度 %d km/h / 沈下率 %.1f m/s\n%s%s%s" % [where, roundi(td.speed * 3.6), vs, t, ("\n" + pat) if pat != "" else "",
+		("\n" + "\n".join(notes)) if not notes.is_empty() else ""])
 
 
 func _finish(title: String, text: String) -> void:
@@ -917,6 +996,8 @@ func _process(dt: float) -> void:
 	clouds.update(s.time, dt)
 	_update_socks()
 	traffic.update(s.time, dt if active and not paused else 0.0)
+	if road_traffic:
+		road_traffic.update(dt if not paused else 0.0)
 	var tp := traffic.positions()
 	mini_map.traffic = tp
 	if cockpits.has(s.type) and cockpits[s.type].screens:
@@ -1037,8 +1118,14 @@ func _update_hud() -> void:
 		"昇降  %+.1f m/s  %s" % [vario, bar],
 		"バンク %+3d°  機首方位 %03d°" % [roundi(rad_to_deg(s.bank)), posmod(roundi(rad_to_deg(s.heading)), 360)],
 	])
-	if s.stall > 0.3:
+	if not s.on_ground and absf(s.spin) > 0.5:
+		lines.append("！ スピン（%s回り）  %sラダー → 操縦桿を前へ" % ["右" if s.spin > 0.0 else "左", "左（Z）" if s.spin > 0.0 else "右（X）"])
+	elif s.stall > 0.3:
 		lines.append("！ 失速")
+	if s.on_ground and s.a.monoWheel and s.touchdown != null and Vector2(s.vx, s.vz).length() > 3.0 and not bool(settings.assist):
+		lines.append("補助翼で翼を水平に、ラダー（Z/X）でまっすぐ")
+	if s.ballast > 0.0:
+		lines.append("水バラスト %d kg%s" % [roundi(s.ballast), "（放出中）" if ballast_dump else ""])
 	if not s.on_ground and s.ias > s.a.vne:
 		lines.append("！ 超過禁止速度（VNE %s）を超えています。機首を上げ、%sゆっくり減速" % [_spd(s.a.vne), "スロットルを絞って" if s.a.power > 0.0 else "エアブレーキは控えめに、"])
 	# 荷重：曲技機は常に、ほかは 1 G から大きく外れたときだけ出す。制限荷重の目安は Extra 330LX の 1 人乗り ±10 G、グライダー・モーターグライダーは実用類別の +5.3/−2.65 G
@@ -1080,7 +1167,7 @@ func _update_hud() -> void:
 	# 行が増えた機体（脚・フラップ・エンジン）では、下の上昇気流と場周ガイドの欄を押し下げて重ならないように
 	var bottom := hud.position.y + hud.get_minimum_size().y + 14.0
 	thermal_panel.position.y = maxf(250.0, bottom)
-	pattern_panel.position.y = thermal_panel.position.y + 120.0
+	pattern_panel.position.y = thermal_panel.position.y + 170.0
 	# 上昇気流の表示（src/main.js と同じ言い回し）。曳航中は出さない
 	var hooked := (tow != null and tow.attached) or (winch != null and winch.attached)
 	thermal_panel.visible = not hooked
@@ -1092,15 +1179,48 @@ func _update_hud() -> void:
 			"上昇気流を探そう" if not inside else \
 			"上昇気流に乗っています" if rising else "上昇気流内 · 旋回を締めて中心へ"
 		var nbar := clampi(roundi(s.lift / 4.0 * 12.0), 0, 12)
-		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s" % [label, s.lift, s.te, "●".repeat(nbar) + "・".repeat(12 - nbar)]
+		thermal_panel.text = "THERMAL / 上昇気流\n%s\n空気の上昇 %+.1f m/s　総エネルギー %+.1f m/s\n%s%s" % [label, s.lift, s.te, "●".repeat(nbar) + "・".repeat(12 - nbar), _glide_text(agl)]
 		thermal_panel.add_theme_color_override("font_color", Color("#dbed97") if rising else Color("#f3e6a8") if inside else Color.WHITE)
 	_update_pattern(agl, hooked)
 	mini_map.show_thermals = settings.guide
 	mini_map.tick(0.0 if paused else get_process_delta_time())
 	var wind := "風 %03d° %.0f m/s" % [roundi(settings.wind_dir), settings.wind_speed]
+	# 上空の風（高度とともに強まり、時計回りに向きが変わる）。対地 100 m より上で、地表と違うときだけ
+	if agl > 100.0 and float(settings.wind_speed) >= 0.5:
+		var mw := atmo.mean_wind(agl)
+		wind += "\nこの高度 %03d° %.0f m/s" % [posmod(roundi(rad_to_deg(atan2(-mw.x, mw.y))), 360), mw.length()]
 	var rec := ("● 録画中 %d:%02d（V で停止）" % [int(recorder.duration()) / 60, int(recorder.duration()) % 60]) if recorder.recording else ""
 	hud_right.text = "%s\n視点：%s（C）\n%d FPS\n%s%s" % [wind, CAM_NAMES[cam_mode], Engine.get_frames_per_second(), "一時停止中（Esc）\n" if paused else "", rec]
 	flash_label.text = flash_text if Time.get_ticks_msec() / 1000.0 < flash_until else ""
+
+
+# 滑翔の道具の表示（グライダー・エンジンを止めたモーターグライダー）：マクレディ値と最適速度、滑走路までの最終滑空。
+# 到達高度は、いまの高度からマクレディの速度で滑走路の中心までまっすぐ飛んだときに、滑走路の標高からどれだけ上に着くか
+# （経路に沿った平均の風込み。場周に入るには 200 m ほど欲しい）
+func _glide_text(agl: float) -> String:
+	if s.a.aerobatic or s.a.jet or s.on_ground or (s.a.power > 0.0 and s.engine_on):
+		return ""
+	var m := FlightModel.total_mass(s)
+	var stf := GlideComputer.speed_to_fly(s.a, m, mc, _netto)
+	var d := s.ias - stf
+	var hint := "　速く ▶" if d < -2.2 else ("　◀ 遅く" if d > 2.2 else "　◎")
+	var txt := "\nMC %.1f（1/2）　最適 %s%s" % [mc, _spd(stf), hint]
+	var dist := Vector2(s.x, s.z).length()
+	if dist > 1500.0:
+		# 経路に沿った向かい風：いまの高さの半分での平均風を、滑走路への向きに投影
+		var to := -Vector2(s.x, s.z) / dist
+		var head := -atmo.mean_wind(agl * 0.5).dot(to)
+		var sigma := sqrt(Atmo.air_density(s.y) / FlightModel.RHO)
+		var h := s.y - (terrain.height(0.0, 0.0) + s.a.gearH)
+		var v := GlideComputer.speed_to_fly(s.a, m, mc, 0.0)
+		var arr := GlideComputer.arrival_height(s.a, m, v, h, dist, head, sigma)
+		var wtxt := "" if absf(head) < 0.5 else "、%s %.0f m/s" % ["向かい風" if head > 0.0 else "追い風", absf(head)]
+		if arr == -INF:
+			txt += "\n滑走路まで %.1f km　届きません（向かい風が強い）" % (dist / 1000.0)
+		else:
+			txt += "\n滑走路まで %.1f km　到達高度 %s%s%s" % [dist / 1000.0, "+" if arr >= 0.0 else "−", _alt(absf(arr)), wtxt]
+			txt += "　届く" if arr >= 200.0 else ("　ぎりぎり" if arr >= 0.0 else "　届かない")
+	return txt
 
 
 # 単位：メニューの「単位」で km/h・m か kt・ft（Electron 版と同じ。昇降計は m/s のまま）
@@ -1294,7 +1414,7 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace（Mac は delete）やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\n1/2 マクレディ値　T 水バラスト（Duo。地上で積む・空中で捨てる）　地上の向きは Z/X（アシスト時は ←→ でも）\nEsc 一時停止　Backspace（Mac は delete）やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
@@ -1448,6 +1568,8 @@ func _screenshot_tick(dt: float) -> void:
 			print("gsi buildings=", gsi_buildings.total)
 		if city_skyline:
 			print("city skyline=", city_skyline.count, " meshes=", city_skyline.get_child_count())
+		if road_traffic:
+			print("road traffic cars=", road_traffic.count(), " ways=", road_traffic.ways.size())
 		if auto_scenery:
 			print("auto scenery houses=", auto_scenery.total_houses, " trees=", auto_scenery.total_trees)
 		if shot_args.has("dbgtraffic"):

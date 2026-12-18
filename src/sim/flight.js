@@ -12,16 +12,25 @@ import { RHO, G, airDensity } from './atmosphere.js';
 // 抗力係数は CD0 + k·CL²（誘導抗力、k ≈ 1/(π e AR)）に、層流翼の「バケット」の外で増える形状抗力を足す：
 //   CL > CLhi では kHi·(CL − CLhi)²（低速で沈下が増える）、CL < CLlo では kLo·(CLlo − CL)²（高速側）
 // rollRate：最大ロール速度 [rad/s]、rollTau：ロールの応答の時定数 [s]（翼が長いほど重い）
+// v5.4 で足した値（どれも資料が無いので推定）：
+//   spinRate：自転（スピン）の旋転の速さの目安 [rad/s]。0 なら自転しない（T 尾翼のビジネスジェットは失速警報・スティックプッシャーで守られる）
+//   brakeLift：エアブレーキ全開で失う揚力の割合（翼上面のスポイラー型。失速速度が数 % 上がる）
+//   monoWheel：主輪が 1 個（グライダー）。地上では補助翼で翼を水平に保つ。tipAngle：翼端が地面に着く傾き [rad]
+//   loopGain：接地・滑走で横滑りしたときの偏揺れ [rad/s per m/s]。正＝主輪が重心より前（尾輪式・グライダー。負＝前輪式で、Dimona TC・震電・ホンダジェット）で、機首が進む向きから離れていく
+//             （グラウンドループ）。負＝前輪式で、進む向きへ戻る
+//   ballastMax：水バラストの最大量 [kg]（Duo Discus T の最大全備 700 kg − 複座 620 kg）
 export const AIRCRAFT = {
   glider: {
     name: 'Duo Discus T（複座）', mass: 620, S: 16.4, span: 20, CLa: 5.6, alpha0: -0.045, CLmax: 1.5,
     CD0: 0.00874, k: 0.01414, CLhi: 1.0, kHi: 0.04, CLlo: 0.4, kLo: 0.025, CDbrake: 0.08, trim: 25, vne: 69.4, gearH: 0.95, groundAlpha: 0.06,
-    mu: 0.07, brakeMu: 0.35, rollRate: 0.45, rollTau: 0.5, power: 0, staticThrust: 0
+    mu: 0.07, brakeMu: 0.35, rollRate: 0.45, rollTau: 0.5, power: 0, staticThrust: 0,
+    spinRate: 1.25, brakeLift: 0.1, monoWheel: true, tipAngle: 0.1, loopGain: 0.035, ballastMax: 80
   },
   dimona: {
     name: 'SUPER DIMONA TC100', mass: 770, S: 15.3, span: 16.3, CLa: 5.3, alpha0: -0.04, CLmax: 1.75,
     CD0: 0.016, k: 0.0215, CLhi: 1.1, kHi: 0.03, CLlo: 0.35, kLo: 0.02, CDbrake: 0.07, trim: 28, vne: 72, gearH: 1.25, groundAlpha: 0.02,
-    mu: 0.06, brakeMu: 0.35, rollRate: 0.6, rollTau: 0.4, power: 73500, propEff: 0.58, staticThrust: 2100
+    mu: 0.06, brakeMu: 0.35, rollRate: 0.6, rollTau: 0.4, power: 73500, propEff: 0.58, staticThrust: 2100,
+    spinRate: 1.35, brakeLift: 0.1, loopGain: -0.05
   },
   // Extra 330LX（タンデム複座の曲技機、Lycoming AEIO-580 315 hp）：翼幅 7.5 m、翼面積 10.7 m²、2 名で約 870 kg、対称翼。
   //   失速 約 115 km/h、水平最大 約 340 km/h、VNE 407 km/h、ロール 200°/s 程度（実機は 400°/s 超、キーボードで扱える速さに）。
@@ -29,7 +38,8 @@ export const AIRCRAFT = {
   extra: {
     name: 'Extra 330LX（曲技機）', mass: 870, S: 10.7, span: 7.5, CLa: 4.6, alpha0: 0, CLmax: 1.25,
     CD0: 0.031, k: 0.081, CLhi: 0.9, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0, trim: 50, vne: 113, gearH: 1.12, groundAlpha: 0.10,
-    mu: 0.05, brakeMu: 0.4, rollRate: 3.5, rollTau: 0.12, power: 235000, propEff: 0.8, staticThrust: 6500, aerobatic: true
+    mu: 0.05, brakeMu: 0.4, rollRate: 3.5, rollTau: 0.12, power: 235000, propEff: 0.8, staticThrust: 6500, aerobatic: true,
+    spinRate: 2.2, loopGain: 0.035
   },
   // 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機。エンテ型・推進式）：全幅 11.114 m、全長 9.66 m、主翼面積 20.5 m²、
   //   正規全備 4,928 kg、ハ43-42（離昇 2,130 hp、二段過給で 8,400 m で 1,660 hp）、6 翅 直径 3.4 m の推進式プロペラ。
@@ -39,7 +49,8 @@ export const AIRCRAFT = {
   shinden: {
     name: '震電 J7W1（試作戦闘機）', mass: 4928, S: 20.5, span: 11.114, CLa: 4.8, alpha0: -0.02, CLmax: 1.35,
     CD0: 0.020, k: 0.066, CLhi: 1.0, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.03, flapCL: 0.6, CDgear: 0.012, trim: 85, vne: 200, gearH: 2.0, groundAlpha: 0.03,
-    mu: 0.04, brakeMu: 0.35, rollRate: 1.4, rollTau: 0.25, power: 1300000, propEff: 0.82, staticThrust: 17000, critAlt: 8400, torqueYaw: 0.05, aerobatic: true
+    mu: 0.04, brakeMu: 0.35, rollRate: 1.4, rollTau: 0.25, power: 1300000, propEff: 0.82, staticThrust: 17000, critAlt: 8400, torqueYaw: 0.05, aerobatic: true,
+    spinRate: 1.6, loopGain: -0.06
   },
   // HondaJet HA-420（ホンダの小型ビジネスジェット）：全幅 12.12 m、全長 12.99 m、主翼面積 約 17.3 m²（縦横比 8.5）、
   //   最大離陸重量 4,853〜5,034 kg（ここでは 2 名・燃料 6 割の 4,400 kg）、GE Honda HF120 ×2（各 2,050 lbf ≒ 9.1 kN）。
@@ -48,11 +59,16 @@ export const AIRCRAFT = {
   hondajet: {
     name: 'HondaJet HA-420（ビジネスジェット）', mass: 4400, S: 17.3, span: 12.12, CLa: 5.2, alpha0: -0.03, CLmax: 1.5,
     CD0: 0.024, k: 0.047, CLhi: 1.1, kHi: 0.02, CLlo: -1, kLo: 0, CDbrake: 0.05, flapCL: 0.85, CDgear: 0.015, trim: 85, vne: 139, gearH: 1.25, groundAlpha: 0.02,
-    mu: 0.025, brakeMu: 0.4, rollRate: 0.8, rollTau: 0.45, power: 1, staticThrust: 18200, jet: true
+    mu: 0.025, brakeMu: 0.4, rollRate: 0.8, rollTau: 0.45, power: 1, staticThrust: 18200, jet: true,
+    spinRate: 0, loopGain: -0.08
   }
 };
 
 function wrapPi(x) { return x - 2 * Math.PI * Math.floor((x + Math.PI) / (2 * Math.PI)); }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function smooth(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+// いまの全備重量 [kg]（水バラスト込み）
+export function totalMass(s) { return s.a.mass + s.ballast; }
 
 // 形状抗力係数（揚力係数で変わる）
 export function profileCD(a, CL) {
@@ -83,7 +99,7 @@ export function createState(type, opts) {
     type, a,
     x: opts.x, y: opts.y, z: opts.z,
     vx: 0, vy: 0, vz: 0,
-    heading: opts.heading, bank: 0, pitch: 0, alpha: 0, beta: 0, p: 0,
+    heading: opts.heading, bank: 0, pitch: 0, alpha: 0, beta: 0, p: 0, spin: 0, ballast: 0, bounces: 0,
     airspeed: 0, ias: 0, onGround: !!opts.onGround, hasFlown: !opts.onGround,
     trim: a.trim, brake: 0, stall: 0, te: 0, teRaw: 0, lift: 0, g: 1,
     engine: { on: false, throttle: opts.onGround ? 1 : 0.65, rpm: 0 },
@@ -97,21 +113,22 @@ export function createState(type, opts) {
 export function launch(s, speed) {
   s.vx = Math.sin(s.heading) * speed; s.vz = -Math.cos(s.heading) * speed; s.vy = 0;
   s.airspeed = speed; s.ias = speed * Math.sqrt(airDensity(s.y) / RHO); s.prevV = speed;
-  s.alpha = trimAlpha(s.a, s.trim);
+  s.alpha = trimAlpha(s.a, s.trim, totalMass(s));
 }
 
-export function trimAlpha(a, v) {
-  const CL = 2 * a.mass * G / (RHO * a.S * v * v);
+export function trimAlpha(a, v, mass = a.mass) {
+  const CL = 2 * mass * G / (RHO * a.S * v * v);
   return CL / a.CLa + a.alpha0;
 }
 
 // flap：フラップの下げ具合 0〜1（flapCL のある機体だけ。揚力曲線が flapCL だけ上へずれる）
-function CLof(a, alpha, flap = 0) {
+// spoil：エアブレーキで失う揚力の割合（0〜brakeLift）。失速する迎角は同じで、揚力係数が全体に下がる
+function CLof(a, alpha, flap = 0, spoil = 0) {
   const dCL = (a.flapCL || 0) * flap, CLmax = a.CLmax + dCL, alpha0 = a.alpha0 - dCL / a.CLa;
-  const stallA = CLmax / a.CLa + alpha0;
-  if (alpha <= stallA) return { CL: a.CLa * (alpha - alpha0), stall: 0 };
+  const stallA = CLmax / a.CLa + alpha0, keep = 1 - spoil;
+  if (alpha <= stallA) return { CL: a.CLa * (alpha - alpha0) * keep, stall: 0 };
   const over = alpha - stallA;
-  return { CL: Math.max(0.75, CLmax - over * 4.0), stall: Math.min(1, over / 0.06) };
+  return { CL: Math.max(0.75, CLmax - over * 4.0) * keep, stall: Math.min(1, over / 0.06) };
 }
 
 /**
@@ -121,6 +138,7 @@ function CLof(a, alpha, flap = 0) {
  */
 export function stepFlight(s, input, dt, env, assist) {
   const a = s.a, atmo = env.atmo, E = env.ext || NO_FORCE;
+  const mass = a.mass + s.ballast, W = mass * G;
   const rho = airDensity(s.y), sigma = Math.sqrt(rho / RHO);
   const ground = env.height(s.x, s.z);
   const agl = s.y - ground - a.gearH;
@@ -143,6 +161,7 @@ export function stepFlight(s, input, dt, env, assist) {
     }
   }
   const flap = a.flapCL ? s.brake : 0;
+  const spoil = a.brakeLift ? s.brake * a.brakeLift : 0;
 
   // 対気速度
   let ax = s.vx - wind.x, ay = s.vy - wind.y, az = s.vz - wind.z;
@@ -157,55 +176,85 @@ export function stepFlight(s, input, dt, env, assist) {
 
   if (s.onGround) {
     // ---- 地上滑走 ----
-    const hx = Math.sin(s.heading), hz = -Math.cos(s.heading);
-    let gs = s.vx * hx + s.vz * hz;                       // 対地速度（機軸方向）
+    // 速度を機軸の前後（gs）と左右（slide、右へ正）に分ける。偏流を残して接地すると slide が残り、車輪の横の摩擦で止まるまで横へ滑る
+    const hx = Math.sin(s.heading), hz = -Math.cos(s.heading), rx = -hz, rz = hx;
+    let gs = s.vx * hx + s.vz * hz;
+    let slide = s.vx * rx + s.vz * rz;
+    const wr = wind.x * rx + wind.z * rz;                     // 横風（右へ吹く成分。正なら左からの風）
     const Va = Math.max(0, gs - (wind.x * hx + wind.z * hz)); // 機軸方向の対気速度
     // 昇降舵：一定速度以上で機首上げ可能
     const authority = Math.min(1, Math.max(0, (Va * sigma - 12) / 10));
-    s.beta += (0 - s.beta) * Math.min(1, dt * 4); s.p = 0;
+    s.beta += (0 - s.beta) * Math.min(1, dt * 4);
+    s.spin += (0 - s.spin) * Math.min(1, dt * 4);
     const alphaCmd = a.groundAlpha + Math.max(0, input.pitch) * 0.17 * authority;
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3);
-    const { CL } = CLof(a, s.alpha, flap);
+    const { CL } = CLof(a, s.alpha, flap, spoil);
     const q = 0.5 * rho * Va * Va;
     const L = q * a.S * CL, D = q * a.S * (profileCD(a, CL) + a.k * CL * CL + brakeCD);
-    const W = a.mass * G, N = Math.max(0, W - L - E.y);
+    const N = Math.max(0, W - L - E.y), load = N / W;
     // 車輪ブレーキ：フラップのある機体は別のブレーキ（wheelBrake）、ほかはエアブレーキと同じ操作
     const mu = a.mu + (a.flapCL ? s.wheelBrake : s.brake) * a.brakeMu;
-    const fr = gs > 0.05 ? mu * N : 0;
-    const acc = (T + E.x * hx + E.z * hz - D - fr) / a.mass;
+    // 車輪の横の摩擦（係数 0.6、推定）で横滑りが止まる。滑っている間は前へ進む勢いも削られる
+    const dSlide = 0.6 * G * load * dt, slide0 = Math.abs(slide);
+    slide = slide0 <= dSlide ? 0 : slide - Math.sign(slide) * dSlide;
+    const scrub = slide0 > dSlide ? 0.3 * G * load * Math.min(1, slide0 / Math.max(gs, 2)) : 0;
+    // 主輪 1 個の機体：翼端が地面を擦っていると抵抗になり、擦った側へ機首が取られる
+    const tip = a.monoWheel ? a.tipAngle : 0;
+    const drag = tip > 0 && Math.abs(s.bank) >= tip - 1e-6 && gs > 2 ? Math.sign(s.bank) : 0;
+    const fr = gs > 0.05 ? mu * N + (scrub + Math.abs(drag) * 1.2) * mass : 0;
+    const acc = (T + E.x * hx + E.z * hz - D - fr) / mass;
     gs = Math.max(0, gs + acc * dt);
-    // 方向：ラダー／前輪（左右キー＋ラダーキー）
-    const steer = (input.roll * 0.9 + input.yaw) * 0.32 * Math.min(1, gs / 4 + 0.15);
-    s.heading += steer * dt;
-    if (a.torqueYaw) s.heading += a.torqueYaw * T / a.staticThrust * dt;   // 強いプロペラの反トルクで機首が取られる
-    s.bank += (0 - s.bank) * Math.min(1, dt * 4);
-    s.vx = Math.sin(s.heading) * gs; s.vz = -Math.cos(s.heading) * gs; s.vy = 0;
+    // 方向：ラダー（アシスト時は左右キーでも曲がる）、横風での風見（風上へ向く）、横滑りによる偏揺れ、翼端の引きずり
+    const roll = Math.min(1, gs / 4 + 0.15);
+    let yawRate = (assist ? input.roll * 0.9 + input.yaw : input.yaw) * 0.32 * roll;
+    yawRate += 0.012 * (slide - wr) * Math.min(1, gs / 5) * (assist ? 0.3 : 1);   // 垂直尾翼は横からの風（対気）に対して風見になる
+    yawRate -= (a.loopGain || 0) * slide * Math.min(1, gs / 10);
+    yawRate += drag * 0.2 * Math.min(1, gs / 8);
+    if (a.torqueYaw) yawRate += a.torqueYaw * T / a.staticThrust;   // 強いプロペラの反トルクで機首が取られる
+    // 速度ベクトルは向きを変える前の機軸で組み直す（機首が振れた分は次のステップで横滑りになる）
+    s.vx = hx * gs + rx * slide; s.vz = hz * gs + rz * slide; s.vy = 0;
+    s.heading += yawRate * dt;
+    // 翼の傾き
+    if (tip > 0 && !(!s.hasFlown && Va * sigma < 10)) {
+      // 補助翼の効きは動圧に比例（約 50 km/h でいっぱい）。遅くなると翼を支えきれず、傾いている側（水平なら風下側）へ倒れて翼端が着く
+      const qf = Math.min(1, (Va * sigma / 14) ** 2);
+      const lean = s.bank > 1e-4 ? 1 : s.bank < -1e-4 ? -1 : (wr >= 0 ? 1 : -1);
+      const ail = assist ? clamp(-s.bank * 12 - wr * 0.04, -1, 1) : input.roll;
+      s.p = ail * 0.5 * qf + 0.006 * wr * Math.min(1, (Math.abs(wr) + Va) / 10) + 0.15 * lean * (1 - qf);
+      s.bank = clamp(s.bank + s.p * dt, -tip, tip);
+    } else {
+      // 車輪が 2 つ以上の機体、または発航前（翼端を人が持っている）
+      s.p = 0;
+      s.bank += (0 - s.bank) * Math.min(1, dt * 4);
+    }
     s.x += s.vx * dt; s.z += s.vz * dt;
     s.y = env.height(s.x, s.z) + a.gearH;
     s.pitch = s.alpha - a.groundAlpha * 0.5;
     s.airspeed = Va; s.ias = Va * sigma; s.stall = 0; s.g = 1;
     s.wheelSpin += gs * dt / 0.3;
+    // 着陸滑走の記録：まだ速いうち（約 30 km/h 以上）に機首が振れた最大の角度（グラウンドループの判定）と翼端の接地
+    const td = s.touchdown;
+    if (td && gs > 8) {
+      td.swing = Math.max(td.swing, Math.abs(wrapPi(s.heading - td.heading)));
+      if (drag) td.wingDrag = true;
+    }
     // 離陸：揚力が重量を上回ったら浮揚
-    if (L + E.y > W * 1.02 && Va * sigma > 15) { s.onGround = false; s.vy = 0.3; s.y += 0.05; s.hasFlown = true; s.touchdown = null; }
+    if (L + E.y > W * 1.02 && Va * sigma > 15) { s.onGround = false; s.vy = 0.3; s.y += 0.05; s.hasFlown = true; s.touchdown = null; s.bounces = 0; }
   } else {
     // ---- 空中 ----
     if (V < 3) { V = 3; }
     const vx = ax / V, vy = ay / V, vz = az / V;
-    // 迎角：トリム迎角 ± スティック（一次遅れ）
-    const aTrim = trimAlpha(a, s.trim);
-    const alphaCmd = aTrim + (input.pitch >= 0 ? input.pitch * 0.17 : input.pitch * 0.2);
+    // 迎角：トリム迎角 ± スティック（一次遅れ）。自転中は機首が上がろうとする（慣性で迎角が大きいまま保たれる）ので、
+    // 操縦桿を中立に戻しただけでは失速から抜けにくい
+    const aTrim = trimAlpha(a, s.trim, mass);
+    const alphaCmd = aTrim + (input.pitch >= 0 ? input.pitch * 0.17 : input.pitch * 0.2) + 0.06 * Math.abs(s.spin);
     // 速度（動圧）が低いと舵の効きが落ちる
     const ias = V * sigma, eff = Math.min(1, ias / 18);
     s.alpha += (alphaCmd - s.alpha) * Math.min(1, dt * 3.2 * eff);
-    const { CL, stall } = CLof(a, s.alpha, flap);
+    const { CL, stall } = CLof(a, s.alpha, flap, spoil);
     s.stall = stall;
     const q = 0.5 * rho * V * V;
     const L = q * a.S * CL;
-    // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
-    const hb = Math.max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
-    const CD = profileCD(a, CL) + a.k * ge * CL * CL + brakeCD + (a.CDgear && !s.gearUp ? a.CDgear : 0)
-      + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5;
-    const D = q * a.S * CD;
     // 横・方向
     const effV = Math.min(1, ias / 20);
     // 横滑り角 beta（機首が飛行方向より右で正）：ラダー、補助翼の逆偏揺れ（揚力係数が大きい低速ほど強い）、風見安定で戻る。
@@ -213,24 +262,42 @@ export function stepFlight(s, input, dt, env, assist) {
     let betaCmd = input.yaw * 0.12 * effV;
     if (!assist) betaCmd -= 0.09 * s.aileron * Math.min(1.2, CL);
     s.beta += (betaCmd - s.beta) * Math.min(1, dt * 2.5 * Math.max(0.3, effV));
+    // 自転（スピン）：深い失速で左右の翼の揚力が釣り合わなくなると、落ちた側の翼がさらに失速して回り続ける。
+    //   きっかけ：ラダー、横滑り、当て舵（失速中に補助翼で翼を起こそうとすると、下げた補助翼の側の迎角が増えて逆に落ちる）、
+    //   旋回の内側の翼（遅くて迎角が大きい）。わずかな左右差（bias）で、まっすぐの失速でも片翼がゆっくり落ちる。
+    //   旋転が毎秒 0.3 rad を超えて回り始めると舵を中立にしても続き（keep）、反対のラダーで止まる。失速から抜ければ（操縦桿を前へ）すぐ止まる。
+    //   アシスト時は入りにくく、舵を戻せば止まる。spin は旋転の速さ [rad/s]（右回りが正）
+    const deep = a.spinRate ? smooth((stall - 0.25) / 0.5) : 0;
+    let asym = input.yaw * 0.9 + s.beta * 5 - s.aileron * 0.5 + 0.3 * Math.sin(s.bank) + 0.12 * Math.sin(s.time * 0.7 + 1.3);
+    if (assist) asym *= 0.35;
+    const keep = assist ? 0 : 0.7 * Math.sign(s.spin) * smooth((Math.abs(s.spin) - 0.3) / 0.4);
+    const spinCmd = deep * clamp(asym + keep, -1, 1) * (a.spinRate || 0);
+    s.spin += (spinCmd - s.spin) * Math.min(1, dt / (deep > 0 ? 0.8 : 0.45));
+    const sn = a.spinRate ? s.spin / a.spinRate : 0, sa = Math.abs(sn);
+    // 地面効果：翼幅程度の高さ以下で誘導抗力が減る（McCormick の近似）
+    const hb = Math.max(0.05, (agl + a.gearH) / a.span), ge = (16 * hb * hb) / (1 + 16 * hb * hb);
+    // 自転中は大きな迎角で落ちるので抗力が非常に大きい（CD ≒ 1。1 旋転で数十 m 失う）
+    const CD = profileCD(a, CL) + a.k * ge * CL * CL + brakeCD + (a.CDgear && !s.gearUp ? a.CDgear : 0)
+      + stall * 0.09 + Math.abs(s.beta) * 0.03 + s.beta * s.beta * 0.5 + sa * sa * 0.9;
+    const D = q * a.S * CD;
     // 左右の翼にかかる上昇気流の差（翼幅の両端で比べる）：強い側の翼が持ち上がる
     const hs = a.span * 0.5, rgx = Math.cos(s.heading), rgz = Math.sin(s.heading);
     const wl = atmo.lift(s.x - rgx * hs, s.z - rgz * hs, Math.max(0, agl), s.time), wr = atmo.lift(s.x + rgx * hs, s.z + rgz * hs, Math.max(0, agl), s.time);
     const disturb = (wl - wr) / a.span + wind.roll;
+    // 自転中は回る側へ約 65° まで傾く
+    const spinRoll = 1.6 * (sn * 1.15 - s.bank) * sa;
     if (assist && !a.aerobatic) {
       const target = input.roll * 0.95, b0 = s.bank;
-      s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * effV) + disturb * 0.3 * dt;
+      s.bank += (target - s.bank) * Math.min(1, dt * 1.6 * effV) + (disturb * 0.3 + spinRoll) * dt;
       s.p = (s.bank - b0) / dt;
     } else {
       // ロール速度 p：補助翼の指示へ時定数 rollTau で近づく（慣性と減衰）。上反角効果（横滑りで傾く）、
       // 長い翼の旋回で外側の翼が速く揚力が大きいことによるオーバーバンク傾向、突風・上昇気流の差を足す。
       const pCmd = input.roll * a.rollRate * effV * (1 - stall * 0.5)
-        + 0.8 * s.beta * effV + 0.02 * Math.sin(2 * s.bank) * a.span / Math.max(V, 10) + disturb;
+        + 0.8 * s.beta * effV + 0.02 * Math.sin(2 * s.bank) * a.span / Math.max(V, 10) + disturb + spinRoll;
       s.p += (pCmd - s.p) * Math.min(1, dt / a.rollTau);
       s.bank += s.p * dt;
     }
-    // 失速時は片翼が落ちる
-    if (stall > 0.4) s.bank += Math.sin(s.time * 0.7 + 1.3) * stall * 0.9 * dt;
     // 曲技機は横転できる（傾きは ±π で一周）。ほかは ±77° で止める
     if (a.aerobatic) s.bank = wrapPi(s.bank);
     else s.bank = Math.max(-1.35, Math.min(1.35, s.bank));
@@ -246,11 +313,17 @@ export function stepFlight(s, input, dt, env, assist) {
     const fx = L * lx - D * vx + T * vx + side * rx + E.x;
     const fy = L * ly - D * vy + T * vy + E.y;
     const fz = L * lz - D * vz + T * vz + side * rz + E.z;
-    s.g = L / (a.mass * G);
+    s.g = L / W;
 
-    s.vx += fx / a.mass * dt;
-    s.vy += (fy / a.mass - G) * dt;
-    s.vz += fz / a.mass * dt;
+    s.vx += fx / mass * dt;
+    s.vy += (fy / mass - G) * dt;
+    s.vz += fz / mass * dt;
+    // 自転：機体ごと鉛直軸まわりに回る（進む向きの水平成分を旋転の速さで回す）
+    if (s.spin !== 0) {
+      const cs = Math.cos(s.spin * dt), sn2 = Math.sin(s.spin * dt);
+      const e = s.vx - wind.x, n = -(s.vz - wind.z);
+      s.vx = wind.x + e * cs + n * sn2; s.vz = wind.z - (n * cs - e * sn2);
+    }
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
 
     ax = s.vx - wind.x; ay = s.vy - wind.y; az = s.vz - wind.z;
@@ -272,15 +345,31 @@ export function stepFlight(s, input, dt, env, assist) {
     const g2 = env.height(s.x, s.z) + a.gearH;
     if (s.y <= g2) {
       const { along, cross } = runwayCoords(s.x, s.z);
-      s.touchdown = {
-        vs: s.vy, bank: s.bank, speed: s.airspeed, groundSpeed: Math.hypot(s.vx, s.vz),
-        onRunway: Math.abs(along) < RUNWAY_LENGTH / 2 && Math.abs(cross) < RUNWAY_WIDTH / 2, along, cross, gearUp: s.gearUp
-      };
-      s.onGround = true; s.y = g2;
-      // 機軸方向へ速度をそろえる
-      const gs = Math.max(0, s.vx * Math.sin(s.heading) - s.vz * Math.cos(s.heading));
-      s.vx = Math.sin(s.heading) * gs; s.vz = -Math.cos(s.heading) * gs; s.vy = 0;
-      s.alpha = a.groundAlpha;
+      const sink = -s.vy;
+      const hx = Math.sin(s.heading), hz = -Math.cos(s.heading);
+      // アシスト時は偏流を機体が自動で消したものとして扱う（横滑りを残さない）
+      const gs = Math.max(0, s.vx * hx + s.vz * hz), slide = assist ? 0 : s.vx * -hz + s.vz * hx;
+      // 記録するのは最初の接地の場所と、いちばん強かった接地の沈下率・傾き・偏流
+      if (!s.touchdown) {
+        s.touchdown = { vs: 0, bank: 0, speed: 0, groundSpeed: 0, drift: 0, onRunway: Math.abs(along) < RUNWAY_LENGTH / 2 && Math.abs(cross) < RUNWAY_WIDTH / 2,
+          along, cross, gearUp: s.gearUp, bounces: 0, heading: s.heading, swing: 0, wingDrag: false };
+      }
+      const td = s.touchdown;
+      if (td.speed === 0 || sink > -td.vs) {
+        td.vs = s.vy; td.bank = s.bank; td.speed = s.airspeed; td.groundSpeed = Math.hypot(s.vx, s.vz); td.drift = Math.atan2(slide, Math.max(gs, 1));
+      }
+      s.y = g2;
+      if (sink > 1.2 && sink <= 3.5 && s.bounces < 3 && !s.gearUp) {
+        // 強い接地：脚とタイヤが縮んで押し返し、跳ね上がる（バウンド）。慌てて操縦桿を押すと次はもっと強く当たる
+        s.bounces++; td.bounces = s.bounces;
+        s.vy = sink * 0.45; s.vx *= 0.97; s.vz *= 0.97;
+      } else {
+        s.onGround = true;
+        // 前後・左右の速度はそのまま地上へ引き継ぐ（偏流が残っていれば横へ滑る）
+        s.vx = hx * gs - hz * slide; s.vz = hz * gs + hx * slide; s.vy = 0;
+        s.alpha = a.groundAlpha; s.spin = 0;
+        td.heading = s.heading;
+      }
     }
   }
 
@@ -294,5 +383,5 @@ export function stepFlight(s, input, dt, env, assist) {
   return s;
 }
 
-export function stallSpeed(a) { return Math.sqrt(2 * a.mass * G / (RHO * a.S * a.CLmax)); }
-export function clampTrim(s, v) { s.trim = Math.max(stallSpeed(s.a) * 1.15, Math.min(s.a.vne * 0.8, v)); return s.trim; }
+export function stallSpeed(a, mass = a.mass) { return Math.sqrt(2 * mass * G / (RHO * a.S * a.CLmax)); }
+export function clampTrim(s, v) { s.trim = Math.max(stallSpeed(s.a, totalMass(s)) * 1.15, Math.min(s.a.vne * 0.8, v)); return s.trim; }

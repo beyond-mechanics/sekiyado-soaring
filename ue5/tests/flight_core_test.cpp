@@ -18,7 +18,7 @@ using namespace sekiyado;
 
 static double TestHeight(double x, double z) { return 8 + 2 * std::sin(x / 300) * std::cos(z / 400); }
 
-struct Seg { long step; double v[7]; };   // roll pitch yaw brake trim engine throttle（nan=変更なし）
+struct Seg { long step; double v[8]; };   // roll pitch yaw brake trim engine throttle ballast（nan=変更なし）
 struct Scenario {
   std::string aircraft, mode;
   double dt = 0, release = -1, launchSpeed = 0;
@@ -50,7 +50,7 @@ static bool LoadScenario(const std::string& file, Scenario& sc) {
     else if (key == "thermal") { Thermal th{ Num(t[0]), Num(t[1]), Num(t[2]), Num(t[3]), 0, Num(t[4]), Num(t[5]) }; sc.thermals.push_back(th); }
     else if (key == "atmo") for (int i = 0; i < 5; i++) sc.atmo[i] = Num(t[i]);
     else if (key == "start") { for (int i = 0; i < 4; i++) sc.start[i] = Num(t[i]); sc.onGround = t[4] == "1"; sc.launchSpeed = Num(t[5]); }
-    else if (key == "seg") { Seg s; s.step = std::atol(t[0].c_str()); for (int i = 0; i < 7; i++) s.v[i] = Num(t[i + 1]); sc.segs.push_back(s); }
+    else if (key == "seg") { Seg s; s.step = std::atol(t[0].c_str()); for (int i = 0; i < 8; i++) s.v[i] = i + 1 < static_cast<int>(t.size()) ? Num(t[i + 1]) : NAN; sc.segs.push_back(s); }
   }
   return true;
 }
@@ -74,7 +74,9 @@ static std::vector<double> Row(const FlightState& s) {
 int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "ue5/tests/reference";
   const char* names[] = { "glide_calm", "thermal_turn_wind", "stall", "assist_turn", "landing_rwy36", "dimona_takeoff", "aerotow_release",
-                          "winch_assist", "winch_manual_release", "thermal_lifecycle" };
+                          "winch_assist", "winch_manual_release", "thermal_lifecycle",
+                          "spin_recovery", "final_turn_spin", "spin_assist", "crosswind_landing", "hard_landing_bounce",
+                          "dimona_crosswind_landing", "ballast_glide", "wind_shear_descent" };
   // 許容誤差：位置 [m]、速度 [m/s]、角度 [rad]
   const double tolPos = 0.05, tolVel = 0.01, tolAng = 0.001;
   int failed = 0;
@@ -103,6 +105,7 @@ int main(int argc, char** argv) {
         if (!std::isnan(v[1])) input.pitch = v[1];
         if (!std::isnan(v[2])) input.yaw = v[2];
         if (!std::isnan(v[3])) s.brake = v[3];
+        if (!std::isnan(v[7])) s.ballast = v[7];
         if (!std::isnan(v[4])) ClampTrim(s, v[4]);
         if (!std::isnan(v[5])) s.engine.on = v[5] != 0;
         if (!std::isnan(v[6])) s.engine.throttle = v[6];
@@ -131,7 +134,7 @@ int main(int argc, char** argv) {
       if (c[13] != j[13]) groundMismatch++;
     }
     const bool ok = out.size() == ref.size() && ePos <= tolPos && eVel <= tolVel && eAng <= tolAng && groundMismatch == 0;
-    std::printf("%s %-18s 行 %zu  位置差 %.2e m  速度差 %.2e m/s  角度差 %.2e rad  接地不一致 %d\n",
+    std::printf("%s %-24s 行 %zu  位置差 %.2e m  速度差 %.2e m/s  角度差 %.2e rad  接地不一致 %d\n",
                 ok ? "OK" : "NG", name, out.size(), ePos, eVel, eAng, groundMismatch);
     if (!ok) failed++;
   }

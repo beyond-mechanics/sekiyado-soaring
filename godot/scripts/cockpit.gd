@@ -115,6 +115,61 @@ func _build(visual: AircraftVisual) -> void:
 	_build_screens()
 	_build_arm()
 	_build_yaw_string()
+	_build_placards()
+
+
+# ---------------- 計器盤の札 ----------------
+# 内装の glb の白い札（placard_*）に文字を載せる。札の板の向きはメッシュの大きさから決める
+# （いちばん薄い軸＝面の向き、いちばん長い軸＝文字の横方向）ので、内装スクリプトの置き方に依らない。
+const PLACARDS := {
+	"glider": {"placard_speeds": "VNE 250   VRA 180\nWINCH 150   TOW 180  km/h", "placard_left": "VENT"},
+	"dimona": {"placard_speeds": "VNE 261   VNO 210   VA 176  km/h", "placard_right": "MTOW 770 kg\nNO SMOKING"},
+	"extra": {"placard_g": "+10 / -10 G    VNE 407 km/h"},
+}
+
+func _build_placards() -> void:
+	var texts: Dictionary = PLACARDS.get(type, {})
+	for nm in texts:
+		var mi := nodes.get(nm) as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var bb := mi.mesh.get_aabb()
+		var sz := [bb.size.x, bb.size.y, bb.size.z]
+		var n_ax := 0
+		var w_ax := 0
+		for i in 3:
+			if sz[i] < sz[n_ax]: n_ax = i
+			if sz[i] > sz[w_ax]: w_ax = i
+		var h_ax := 3 - n_ax - w_ax
+		var rel := Transform3D.IDENTITY          # 札 → この Cockpit ノードの座標（ツリーに入る前でも使えるよう親をたどる）
+		var q: Node = mi
+		while q != null and q != self:
+			if q is Node3D:
+				rel = (q as Node3D).transform * rel
+			q = q.get_parent()
+		var gb := rel.basis.orthonormalized()
+		var center := rel * bb.get_center()
+		var eye_g := eye
+		var n: Vector3 = gb[n_ax]
+		if n.dot(eye_g - center) < 0.0:
+			n = -n
+		var up: Vector3 = gb[h_ax]
+		if up.dot(Vector3.UP) < 0.0:
+			up = -up
+		var lb := Label3D.new()
+		lb.text = texts[nm]
+		lb.font_size = 48
+		lb.outline_size = 0
+		lb.modulate = Color(0.06, 0.06, 0.06)
+		lb.shaded = false
+		lb.double_sided = false
+		lb.line_spacing = -6.0
+		lb.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		var lines := (texts[nm] as String).count("\n") + 1
+		var fw := lb.font.get_multiline_string_size(lb.text, HORIZONTAL_ALIGNMENT_CENTER, -1, 48).x if lb.font else 48.0 * 0.55 * (texts[nm] as String).length() / lines
+		lb.pixel_size = minf(float(sz[h_ax]) * 0.80 / (lines * 52.0), float(sz[w_ax]) * 0.92 / maxf(fw, 1.0))
+		add_child(lb)
+		lb.transform = Transform3D(Basis(up.cross(n).normalized(), up, n), center + n * (float(sz[n_ax]) * 0.5 + 0.0004))
 
 
 # ---------------- 丸型計器 ----------------

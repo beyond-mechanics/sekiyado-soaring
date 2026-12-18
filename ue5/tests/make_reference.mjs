@@ -63,10 +63,11 @@ for (const sc of spec.scenarios) {
       // 操作の切り替え（保持値は前の seg を引き継ぐ）
       for (const k of ['roll', 'pitch', 'yaw']) if (seg[k] !== undefined) input[k] = seg[k];
       if (seg.brake !== undefined) s.brake = seg.brake;
+      if (seg.ballast !== undefined) s.ballast = seg.ballast;
       if (seg.trim !== undefined) clampTrim(s, seg.trim);
       if (seg.engine !== undefined) s.engine.on = !!seg.engine;
       if (seg.throttle !== undefined) s.engine.throttle = seg.throttle;
-      lines.push(`seg ${i} ${['roll', 'pitch', 'yaw', 'brake', 'trim', 'engine', 'throttle'].map(k => seg[k] === undefined ? 'nan' : fmt(seg[k])).join(' ')}`);
+      lines.push(`seg ${i} ${['roll', 'pitch', 'yaw', 'brake', 'trim', 'engine', 'throttle', 'ballast'].map(k => seg[k] === undefined ? 'nan' : fmt(seg[k])).join(' ')}`);
       prevSeg = seg;
     }
     if (tow && tow.attached) {

@@ -5,7 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { AtmospherePass } from './world/atmospherePass.js';
-import { Atmosphere } from './sim/atmosphere.js';
+import { Atmosphere, cloudBaseForHour } from './sim/atmosphere.js';
 import { AIRCRAFT, RUNWAY_HEADING, TAKEOFF_HEADING, createState, launch, stepFlight, runwayCoords, clampTrim } from './sim/flight.js';
 import { createTow, stepTow, releaseTow, stepDeparture } from './sim/tow.js';
 import { WINCH, createWinch, stepWinch, releaseWinch, winchPitchBias, winchAssistPitch } from './sim/winch.js';
@@ -160,7 +160,8 @@ function applyWeather() {
   readSettings();
   // 上昇気流：「地形から自然に」は土地被覆から毎回違う発生源を選び、時刻で強さと雲底が変わる。「練習用」は固定の 6 か所
   const natural = settings.thermalMode === 'natural';
-  const thermals = natural ? generateThermals(data.landcover, { seed: (Date.now() / 1000) % 100000 }) : null;
+  const thermals = natural ? generateThermals(data.landcover, { seed: (Date.now() / 1000) % 100000,
+    windSpeed: Number(settings.windSpeed), windFrom: Number(settings.windDir), cloudBase: cloudBaseForHour(Number(settings.timeOfDay)) }) : null;
   atmo = new Atmosphere({
     windSpeed: Number(settings.windSpeed), windFrom: Number(settings.windDir), thermalScale: Number(settings.thermals), turbulence: Number(settings.turbulence),
     ...(natural ? { hour: Number(settings.timeOfDay), thermals } : {})
@@ -237,7 +238,12 @@ function resetFlight(fly = true) {
   const g = height(opts.x, opts.z);
   opts.y = g + AIRCRAFT[type].gearH + (opts.onGround ? 0 : mode === 'approach' ? 110 : 600);
   s = createState(type, opts);
-  if (!opts.onGround) { launch(s, mode === 'approach' ? 25 : s.trim); if (type === 'dimona') s.engine.on = false; }
+  if (!opts.onGround) {
+    launch(s, mode === 'approach' ? 25 : s.trim); if (type === 'dimona') s.engine.on = false;
+    // 空中スタートは対気速度で始める（その高さの風に乗せる）
+    const agl0 = opts.y - g - AIRCRAFT[type].gearH, to = atmo.windTo(agl0), m = atmo.windSpeed * atmo.profile(agl0);
+    s.vx += Math.sin(to) * m; s.vz -= Math.cos(to) * m;
+  }
   tow = null;
   if (mode === 'tow') { tow = createTow(height); s.x = tow.x + hs * 55; s.z = tow.z - hc * 55; }
   // ウインチ曳航：発航点から離陸方向 1100 m にウインチ。索切れ訓練は 40〜150 m のどこかで索が切れる
@@ -283,7 +289,13 @@ function evaluate() {
   if (vs > 3.5 || Math.abs(td.bank) > 0.35) return finish('機体損傷', `接地時の沈下率 ${vs.toFixed(1)} m/s、バンク ${Math.round(Math.abs(td.bank) * 57.3)}°。速度を保ち、翼を水平にしてフレアをかけましょう。\n${t}`);
   const where = td.onRunway ? `滑走路内（中心線から ${Math.abs(td.cross).toFixed(0)} m、北端（RWY 18 の進入端）から ${Math.round(750 - td.along)} m）` : '滑走路の外（場外着陸）';
   const grade = !td.onRunway ? '場外着陸' : vs < 1.0 ? 'ナイスランディング。' : vs < 2.0 ? '着陸成功' : 'ハードランディング';
-  finish(grade, `接地 ${where} / 接地速度 ${Math.round(td.speed * 3.6)} km/h / 沈下率 ${vs.toFixed(1)} m/s。\n${t}`);
+  // 接地と滑走の様子（Godot 版の結果画面と同じ項目）
+  const notes = [];
+  if (td.swing > 0.52) notes.push(`グラウンドループ：滑走中に機首が ${Math.round(td.swing * 57.3)}° 振られました。ラダーでまっすぐを保ちましょう`);
+  if (td.bounces > 0) notes.push(`${td.bounces} 回跳ねました。跳ねたら操縦桿を押さずに姿勢を保ちます`);
+  if (Math.abs(td.drift) > 0.07) notes.push(`接地時の偏流 ${Math.round(Math.abs(td.drift) * 57.3)}°。ラダーで機首を滑走路に合わせて接地します`);
+  if (td.wingDrag && !(td.swing > 0.52)) notes.push('まだ速いうちに翼端が地面に着きました。止まるまで補助翼で翼を水平に');
+  finish(grade, `接地 ${where} / 接地速度 ${Math.round(td.speed * 3.6)} km/h / 沈下率 ${vs.toFixed(1)} m/s。\n${t}${notes.length ? '\n' + notes.join('\n') : ''}`);
 }
 
 // ---------- メインループ ----------
@@ -553,6 +565,7 @@ function updateHud() {
   else if (s.time < releaseMsg && winchMsg) note = '索が外れました — 機首を下げて巡航速度へ（索はウインチが巻き取ります）';
   else if (s.time < releaseMsg && !winch) note = '索を切り離しました — 右へ旋回して曳航機から離れましょう';
   else if (s.type === 'dimona' && s.onGround && !s.hasFlown) note = !s.engine.on ? 'E キーでエンジン始動 → W でスロットル 100%' : s.airspeed < 20 ? '加速中 — 75 km/h を超えたら ↓ で機首上げ' : '↓ を押して機首を上げ、離陸';
+  else if (!s.onGround && Math.abs(s.spin) > 0.5) note = `スピン — ${s.spin > 0 ? '左（Z）' : '右（X）'}ラダーを踏み、↑ で操縦桿を前へ。止まったら引き起こし`;
   else if (s.stall > 0.1) note = '失速 — ↑ で機首を下げて速度を回復';
   else if (s.ias > s.a.vne * 0.9) note = '超過禁止速度に接近 — 機首を上げて減速';
   else if (s.brake && !s.onGround) note = 'エアブレーキ展開中';

@@ -25,10 +25,10 @@ V = Vector
 
 # 胴体：z, 半幅, 上端, 下端（機首はエンジンカウル、操縦席は横幅が広い）
 FUSE = [
-    (-3.08, 0.205, 0.085, -0.235),
-    (-3.00, 0.300, 0.150, -0.330),
-    (-2.80, 0.430, 0.245, -0.440),
-    (-2.45, 0.540, 0.330, -0.520),
+    (-3.08, 0.250, 0.160, -0.300),      # カウル前端：スピナー（半径 0.125）の左右下に空気取り入れ口が並ぶ幅
+    (-3.00, 0.335, 0.220, -0.375),
+    (-2.80, 0.430, 0.275, -0.445),
+    (-2.45, 0.540, 0.340, -0.520),
     (-2.05, 0.595, 0.400, -0.560),
     (-1.65, 0.620, 0.640, -0.580),
     (-1.15, 0.625, 0.820, -0.580),
@@ -100,6 +100,9 @@ def materials():
         'prop': C.principled('prop_white', (0.80, 0.80, 0.78), rough=0.3, coat=0.4),
         'tip': C.principled('prop_tip_red', (0.70, 0.04, 0.03), rough=0.35),
         'antenna': C.principled('antenna_black', (0.02, 0.02, 0.02), rough=0.5),
+        'nav_red': C.principled('nav_light_red', (0.85, 0.03, 0.02), rough=0.08, coat=1.0),
+        'nav_green': C.principled('nav_light_green', (0.02, 0.70, 0.22), rough=0.08, coat=1.0),
+        'lens': C.principled('light_lens', (0.86, 0.88, 0.90), rough=0.05, metal=1.0),
     }
 
 
@@ -252,8 +255,22 @@ def build_gear(M, detail):
     nx, ny, nz, nr, nw = GEAR_NOSE
     parts += C.wheel('wheel_nose', V((nx, ny, nz)), nr, nw, M, 24 if detail else 10, 10 if detail else 6)
     _, _, ybn = fuse_at(nz)
-    for side in (-1, 1):   # 前輪のフォーク
-        parts.append(C.tube(f'nose_fork_{"R" if side > 0 else "L"}', [V((side * 0.08, ybn + 0.05, nz - 0.05)), V((side * 0.08, ny, nz))], 0.022, 8, M['metal']))
+    # 前脚：胴体下面から前へ傾いた 1 本の支柱（ばね鋼）→ フォークの肩 → 車軸の左右
+    crown = V((0, ny + nr + 0.045, nz + 0.03))
+    parts.append(C.tube('nose_strut', [V((0, ybn + 0.06, nz + 0.20)), V((0, (ybn + crown.y) / 2, nz + 0.10)), crown], 0.026, 10, M['white']))
+    for side in (-1, 1):
+        sx = side * (nw * 0.5 + 0.035)
+        parts.append(C.tube(f'nose_fork_{"R" if side > 0 else "L"}', [crown, V((sx, crown.y - 0.02, nz + 0.02)), V((sx, ny, nz))], 0.016, 8, M['metal']))
+    if detail:
+        # 主輪のブレーキ円板（内側）と車軸の端のナット
+        for side in (-1, 1):
+            s = 'R' if side > 0 else 'L'
+            disc = C.cylinder(f'brake_disc_{s}', r * 0.50, 0.012, 20, M['metal'], axis='x')
+            disc.location = sim(side * (gx - wd * 0.62), gy, gz)
+            parts.append(disc)
+        # 尾部の保護用スキッド（係留の環を兼ねる）
+        _, _, ybt = fuse_at(3.15)
+        parts.append(C.tube('tail_skid', [V((0, ybt + 0.01, 2.98)), V((0, ybt - 0.055, 3.10)), V((0, ybt - 0.06, 3.20)), V((0, ybt + 0.01, 3.28))], 0.012, 8, M['metal']))
     return parts
 
 
@@ -261,12 +278,13 @@ def build_nose(M, detail):
     """スピナー（固定）とプロペラ（ノード prop、ローカル Z が回転軸）、吸気口と排気管。"""
     parts = []
     rows = []
-    for k in range(13):
-        t = k / 12
-        z = PROP_Z - 0.36 * (1 - t)
-        r = 0.185 * t ** 0.72 * (1.0 - 0.08 * t)          # 先の尖ったスピナー
-        rows.append([sim(r * math.cos(a * math.pi / 12), r * math.sin(a * math.pi / 12), z) for a in range(24)])
-    rows.append([sim(0.205 * math.cos(a * math.pi / 12), 0.205 * math.sin(a * math.pi / 12), PROP_Z + 0.08) for a in range(24)])
+    R_SP = 0.125
+    for k in range(17):
+        t = k / 16
+        z = PROP_Z - 0.27 * (1 - t)
+        r = R_SP * math.sin(t * math.pi / 2) ** 0.62          # 先の丸い砲弾形
+        rows.append([sim(r * math.cos(a * math.pi / 14), r * math.sin(a * math.pi / 14), z) for a in range(28)])
+    rows.append([sim(R_SP * math.cos(a * math.pi / 14), R_SP * math.sin(a * math.pi / 14), PROP_Z + 0.07) for a in range(28)])
     sp = C.grid_mesh('spinner', rows, mats=[M['prop']], cap_ends=True)
     parts.append(sp)
     prop = bpy.data.objects.new('prop', None)
@@ -278,7 +296,7 @@ def build_nose(M, detail):
     m = 14 if detail else 6
     for k, ang in enumerate((math.pi / 2, -math.pi / 2)):
         st = []
-        for r, c, tw in ((0.20, 0.13, 0.55), (0.45, 0.12, 0.35), (0.74, 0.095, 0.22), (PROP_R, 0.06, 0.16)):
+        for r, c, tw in ((0.12, 0.085, 0.80), (0.24, 0.125, 0.58), (0.45, 0.130, 0.38), (0.70, 0.105, 0.25), (PROP_R - 0.03, 0.070, 0.18), (PROP_R, 0.035, 0.16)):
             st.append({'le': V((r, 0, -c * 0.35)), 'c': c, 'th': 0.12, 'camber': 0.03, 'up': V((0, math.cos(tw), math.sin(tw))),
                        'cdir': V((0, -math.sin(tw), math.cos(tw)))})
         blade = C.loft_airfoil(f'prop_blade_{k}', st, mats=[M['prop'], M['tip']], m=m,
@@ -287,14 +305,54 @@ def build_nose(M, detail):
         blade.parent = prop
         parts.append(blade)
     if detail:
-        # カウル下の吸気口と排気管
-        intake = C.box('cowl_intake', 0.30, 0.07, 0.10, M['dark'], bevel=0.02)
-        _, _, yb = fuse_at(-2.95)
-        intake.location = sim(0, yb + 0.06, -2.95)
-        parts.append(intake)
+        # スピナーの左右下の冷却空気の取り入れ口（楕円、縁つき）と、あご下のラジエーターの口
+        for side in (-1, 1):
+            s = 'R' if side > 0 else 'L'
+            parts.append(C._ellipsoid(f'cowl_inlet_{s}', (side * 0.150, -0.150, FUSE[0][0] + 0.004), (0.060, 0.048, 0.010), M['dark'], 20, 8))
+        # スピナーの後ろ板とカウルのすき間（黒い影）
+        gap = C.cylinder('spinner_gap', 0.118, 0.05, 28, M['dark'], axis='z')
+        gap.location = sim(0, 0, PROP_Z + 0.09)
+        parts.append(gap)
+        parts += cowl_opening('cowl_chin', -2.90, -math.pi / 2, 0.42, 0.060, M)
+        # 着陸灯（カウルの左前、透明カバーの奥の反射鏡）
+        parts += cowl_opening('landing_light', -2.80, math.pi + 0.55, 0.075, 0.034, M, mat='lens')
         _, _, yb2 = fuse_at(-2.2)
-        parts.append(C.tube('exhaust', [V((0.12, yb2 + 0.05, -2.5)), V((0.14, yb2 - 0.02, -2.25)), V((0.15, yb2 - 0.03, -2.05))], 0.03, 10, M['metal']))
+        parts.append(C.tube('exhaust', [V((0.12, yb2 + 0.05, -2.5)), V((0.14, yb2 - 0.02, -2.25)), V((0.15, yb2 - 0.045, -2.02))], 0.03, 12, M['metal']))
+        parts.append(C.tube('exhaust_bore', [V((0.15, yb2 - 0.044, -2.03)), V((0.1505, yb2 - 0.046, -2.017))], 0.024, 12, M['dark']))
     return parts
+
+
+def cowl_opening(name, z0, a0, da, dz, M, mat='dark'):
+    """胴体の表面に沿った楕円の開口（黒い面）。z0・a0＝中心（断面の角度）、da＝角度の半幅、dz＝前後の半幅。"""
+    n = 28
+    pts = [fuse_point(z0 + dz * math.sin(t), a0 + da * math.cos(t)) for t in (k / n * 2 * math.pi for k in range(n))]
+    c = fuse_point(z0, a0)
+    ax = V((0, fuse_at(z0)[2] + 0.46 * (fuse_at(z0)[1] - fuse_at(z0)[2]), z0 + 0.25))   # 少し後ろの機軸上の点から外向きを決める
+    out = (c - ax).normalized()
+    me = bpy.data.meshes.new(name)
+    vs = [sim(*(c + out * 0.001))] + [sim(*(p + out * 0.003)) for p in pts]
+    me.from_pydata(vs, [], [(0, 1 + k, 1 + (k + 1) % n) for k in range(n)])
+    me.materials.append(M[mat])
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return [ob]
+
+
+def build_lights(M):
+    """翼端の航法灯（左＝赤・右＝緑、ウイングレットの付け根の前縁）、左翼下のピトー管、垂直尾翼の上の衝突防止灯。"""
+    out = []
+    tip = WING[-1]
+    for side, mat in ((-1, 'nav_red'), (1, 'nav_green')):
+        s = 'R' if side > 0 else 'L'
+        out.append(C._ellipsoid(f'nav_light_{s}', (side * (tip['x'] + 0.012), dihedral(tip['x']) + 0.012, tip['z'] + 0.045), (0.022, 0.018, 0.055), M[mat], 12, 8))
+    out.append(C._ellipsoid('beacon', (0, 1.625, 3.22), (0.026, 0.030, 0.045), M['nav_red'], 12, 8))
+    # ピトー管：左翼の下面から下へ出て前へ曲がる
+    px = -3.45
+    p = C.lerp_stations(WING, abs(px))
+    y0 = dihedral(abs(px)) - 0.045 * p['c']
+    z0 = p['z'] + 0.30 * p['c']
+    out.append(C.tube('pitot', [V((px, y0 + 0.03, z0)), V((px, y0 - 0.085, z0 - 0.01)), V((px, y0 - 0.105, z0 - 0.05)), V((px, y0 - 0.105, z0 - 0.26))], 0.008, 8, M['metal']))
+    return out
 
 
 def build_decals(M, fuselage):
@@ -472,7 +530,7 @@ def build(detail=True):
         if o.parent is None:
             o.parent = root
     if detail:
-        for d in build_decals(M, fuse) + build_antenna(M):
+        for d in build_decals(M, fuse) + build_antenna(M) + build_lights(M):
             for c in d.users_collection:
                 c.objects.unlink(d)
             col.objects.link(d); d.parent = root
@@ -506,7 +564,8 @@ def main(argv):
     for o in c1.objects:
         o.name = o.name.split('.')[0].replace('_lod1', '') + '_LOD1'
     if not a.no_bake:
-        keep = SF.KEEP + C.CABIN_KEEP + ('antenna_black', 'prop_white', 'prop_tip_red')
+        # 赤い帯と文字は焼かずに形のまま残す（テクスチャに焼くと細い線の縁が階段状になる）
+        keep = SF.KEEP + C.CABIN_KEEP + ('antenna_black', 'prop_white', 'prop_tip_red', 'stripe_red', 'nav_light_red', 'nav_light_green', 'light_lens', 'intake_dark')
         SF.bake([r0], 'super_dimona', a.tex, a.size, surface_features, part_of, keep=keep, hide=[c1])
         SF.bake([r1], 'super_dimona_lod1', a.tex, a.size // 4, surface_features, part_of, keep=keep, normal=False, ao_samples=24, hide=[c0])
     rig(r0, c0, '')

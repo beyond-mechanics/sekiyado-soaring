@@ -117,7 +117,7 @@ func build(clouds: Clouds, atmo: Atmo, height: Callable) -> void:
 		hi = 1100.0
 	material.set_shader_parameter("slab", Vector2(lo - 30.0, lo + (hi - lo) * 1.15 + 60.0))
 	# 雲は風下へゆっくり流れる（模様だけ。位置は上昇気流と結び付いたまま）
-	material.set_shader_parameter("wind", Vector2(atmo.wdx, atmo.wdz) * atmo.wind_speed * 0.6)
+	material.set_shader_parameter("wind", atmo.mean_wind(atmo.cloud_base).normalized() * atmo.wind_speed * 0.6)   # 雲底の高さの風向
 
 
 # 太陽と霞の色（時刻で変わる）

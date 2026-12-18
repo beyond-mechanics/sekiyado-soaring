@@ -15,6 +15,10 @@
 | `scripts/photo_stream.gd` | 機体の周り（約 8〜16 km 四方）の航空写真を、飛行中に地理院タイル（ズーム 15、約 4 m/画素。すぐ周りの 3〜4 km 四方はズーム 16、約 2 m/画素）から取得して差し込む。取得したタイルは `user://gsi_cache/` に保存。メニューの「8 km より外の航空写真」で切れる |
 | `scripts/gsi_buildings.gd` | 8 km 四方の外の建物を、国土地理院の最適化ベクトルタイル（建築物、ズーム 16）から飛行中に取得し、実際の形で立体にする（壁・窓・屋根の作り方は 8 km 四方の中と同じ。高さは種類と面積から推定）。試験用の見本は `tests/fixtures/gsi/`（`tools/fetch_gsi_samples.py`） |
 | `scripts/city_skyline.gd` | 都心・大宮・横浜などの街並み（4 階以上）と関東一円の高い建物（25 m・8 階以上）・駅舎を、OpenStreetMap の実際の輪郭と高さで描く（`data/kanto/skyline.bin`、`tools/fetch_skyline.py` を Actions `fetch-skyline.yml` で）。高層は画質に応じて 20〜70 km 先まで見える。東京スカイツリー・東京タワーは形を作って置く。同じ建物は `gsi_buildings.gd` では作らない |
+| `shaders/city.gdshader`・`shaders/city_beacon.gdshader` | 上の街並みの外壁。壁の寸法（m）から階・窓割りを式で描く（事務所・ガラス張り・集合住宅のベランダ・横連窓・窓なしの 5 種。建物ごとに色と窓割りが変わる）。遠くでは窓の模様を平均の色へ溶かしてちらつきを防ぐ。ガラスは空の色を式で映す。夕方は部屋ごとに窓明かりが灯り、高さ 60 m 以上には航空障害灯（赤の不動・明滅、150 m 以上は白の閃光）が付く。100 m 以上の屋上にはヘリポートの標識 |
+| `shaders/city_lights.gdshaderinc` | 夕方、土地被覆の「市街地」に街の明かりを式で灯す（`ground.gdshader`・`far.gdshader` から使う） |
+| `scripts/road_traffic.gd`・`shaders/car.gdshader` | 8 km 四方の国道・県道など約 180 km を走る車（乗用車とトラック、左側通行、橋の上は桁の高さ）。道路の線は `data/roads.json`（`tools/build_roads.mjs` が `assets/data/osm.json` から作る。© OpenStreetMap contributors）。夕方は前照灯と尾灯が光る。画質「軽量」と `--nocars` では出さない |
+| `tools/city_lab.gd` | 街並みだけを素早く描いて確かめる道具（`godot --path godot -s tools/city_lab.gd -- --out=a.png --pos=x,z --alt= --yaw= --pitch= --hour=`） |
 | `scripts/auto_scenery.gd` | 8 km 四方の外に、土地被覆と航空写真の色から木（通信できないときは家も）を自動で置く（機体の周り 1.2〜3.5 km） |
 | `scripts/thermal_sources.gd` | 土地被覆から上昇気流の発生源を選ぶ（`src/world/thermalSources.js` の移植） |
 | `scripts/scenery.gd` | 建物（OSM 約 15,000 棟）・樹木（約 42,000 本）・川面・ヨシ・送電線・橋・目印。Electron 版の生成コードで作って書き出したものを読む |
@@ -24,17 +28,18 @@
 | `scripts/track_view.gd` | 着陸後の結果画面の図：着陸前の数分間の航跡を航空写真に高度で色分けして描き、場周ガイドの点線・接地目標・接地点を重ねる。右に接地点までの距離と高度の縦断図 |
 | `scripts/traffic.gd` | ほかのグライダー（メニューで 0・3・6 機）。生きている上昇気流の中を半径 60〜120 m で旋回して昇り、雲底の手前か気流が弱まるとほかの気流へ移る（同じ気流の中は同じ向きに回る）。FLARM の LED（3 km 以内の向き、500 m 以内は赤く点滅）と地図にも出す。飛行の計算とは別で、自機とはぶつからない |
 | `scripts/clouds.gd` | 積雲（上昇気流の寿命に合わせて育って消える）と、地面に落ちる雲の影 |
-| `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナ・Extra・震電は回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。ホンダジェットは大きな画面 3 枚（主飛行表示 2 枚：姿勢・速度 kt・高度 ft・方位、多機能表示：N1・地図）。操縦桿・ペダル・レバー・腕・ヨーストリングが動く |
+| `scripts/cockpit.gd`・`instrument_faces.gd`・`cockpit_screens.gd` | 室内ビュー。内装は Blender 製（`data/models/cockpit_*.glb`、`blender/cockpit/`）。丸型計器は文字盤の上に立体の針（速度計・高度計 2 針・昇降計・コンパスカード、ディモナ・Extra・震電は回転計・吸気圧・油温・CHT・燃料・旋回計も）、デジタル昇降計・FLARM・無線機・トランスポンダーは画面。ホンダジェットは大きな画面 3 枚（主飛行表示 2 枚：姿勢・速度 kt・高度 ft・方位、多機能表示：N1・地図）。操縦桿・ペダル・レバー・腕・ヨーストリングが動く。計器盤の白い札（内装の `placard_*`）には制限速度などの文字を載せる（`cockpit.gd` の `PLACARDS`） |
 | `scripts/sim_audio.gd` | 効果音（風切り音・バリオ・エンジン・車輪・バフェット・索の離脱音）。音源ファイルは使わず起動時に合成 |
 | `scripts/aircraft_visual.gd` | Blender 製の機体（glTF）を置き、舵面・エアブレーキ・車輪・プロペラを動かす。機体は Duo Discus T・Super Dimona・Extra 330LX（曲技機、尾輪式なので地上では尾を下げて見せ、前席は空席。横転・宙返りができ、追尾カメラは飛行方向の後ろから追う） |
 | `scripts/smoke_trail.gd` | 曲技機のスモーク（CPUParticles3D、煙の粒は丸くぼかした板。濃さは color_ramp の不透明度、色はシェーダーで白に固定） |
 | `scripts/figure_judge.gd` | 曲技の判定（横転・宙返り）。終わったときに出来ばえ（高度・方位のずれ・最大荷重）を画面中央に出す。試験は `tests/figure_judge_test.gd`（`tests/run.sh` から） |
 | `scripts/g_vignette.gd` | 室内ビューで大きな荷重が続くと視界が狭く暗くなる（+5 G から）、マイナス荷重で赤くかすむ（−2.5 G から） |
+| `scripts/glide_computer.gd` | 滑翔の道具：極曲線（飛行コアと同じ係数、水バラスト込み）から、マクレディ値に合わせた最適速度と、滑走路までの最終滑空の到達高度（経路に沿った風込み）を求める。画面左の上昇気流の欄の下に「MC・最適速度・速く／遅く」と「滑走路まで ○ km 到達高度 ±○ m」を出す（滑空場から 1.5 km 以上離れたとき）。試験は `tests/glide_computer_test.gd` |
 | `scripts/main.gd` | 景色・カメラ・計器・メニュー。飛行コアを 120 Hz で回す |
 | `shaders/` | 地面（航空写真）と遠景（土地被覆の色分け） |
 | `data/` | `assets/data` から写した地図と機体（`node godot/tools/sync_data.mjs` で更新） |
 | `data/scenery/` | 景観の書き出し（`node godot/tools/bake_scenery.mjs --quality 3`。Playwright の Chromium の中で `src/world` をそのまま動かし、glTF と置き場所の bin にする） |
-| `tests/` | JS 版との一致テスト（10 シナリオ） |
+| `tests/` | JS 版との一致テスト（23 シナリオ：滑空・旋回・失速・スピンと回復・最終旋回でのスピン・横風着陸・バウンド・水バラスト・風の層・離陸・曳航など）、曲技の判定、滑翔の道具 |
 
 座標：x=東・y=上・z=南（m）。JS 版の飛行コアと Godot の座標系が同じなので、変換はありません。
 
@@ -53,7 +58,7 @@
 ```
 
 JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与えて位置・速度・角度の差を比べます。許容誤差は UE5 版と同じ位置 5 cm・速度 1 cm/s・角度 0.001 rad。
-現状の実測差は位置 6e-6〜5e-4 m 程度です。`src/sim/` の JS を変えたら `godot/core/` も同じように直してください（Actions の `godot-flightcore.yml` が PR のたびに Linux で確かめます）。
+現状の実測差は位置 1e-12〜1e-6 m 程度です（ウインチの索の張力だけ 32 bit の Vector3 を通るので 1e-7 m 台）。`src/sim/` の JS を変えたら `godot/core/` も同じように直してください（Actions の `godot-flightcore.yml` が PR のたびに Linux で確かめます）。
 
 ## 操作（Electron 版と同じ）
 
@@ -61,13 +66,15 @@ JS 版で参照軌跡を作り、Godot（ヘッドレス）で同じ操作を与
 | --- | --- |
 | ← → | 補助翼 |
 | ↑ ↓ | 昇降舵（↓ で機首上げ） |
-| Z / X | 方向舵 |
+| Z / X | 方向舵。地上の向きもこれで変える（アシスト時は ← → でも曲がる） |
 | [ / ] | トリム −/+ 5 km/h |
 | B ／ A・Q | エアブレーキ（B で全開・閉、A で少しずつ開く・Q で少しずつ閉じる。ゲームパッドは左トリガー）。震電・ホンダジェットはフラップ |
 | U | 脚の上げ下げ（震電・ホンダジェット。脚を上げたまま接地すると胴体着陸） |
 | . | 車輪ブレーキ（震電・ホンダジェット。接地してスロットルを絞り切ると自動でもかかる） |
 | K | スモーク（Extra 330LX だけ。空中に白い煙を残す） |
 | R | 曳航索・ウインチ索の切り離し |
+| 1 / 2 | マクレディ値 −/+ 0.5 m/s（次の上昇気流で見込む上昇率。最適速度と最終滑空の計算に使う） |
+| T | 水バラスト（Duo Discus T だけ）。発航前の地上で 80 kg を積む／降ろす。空中では捨て始める／止める（約 2 分で空になる） |
 | E / W / S | エンジン、スロットル（ディモナ・Extra・震電・ホンダジェット） |
 | C | 視点（追尾／コックピット／外部／地上） |
 | G | 上昇気流ガイド |
