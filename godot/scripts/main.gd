@@ -730,6 +730,12 @@ func _key_action(key: int, shift: bool) -> void:
 		else:
 			reset_flight(false)
 		return
+	# もう一度：Backspace。Mac のキーボードでは「delete」キーが Backspace に当たり、
+	# fn＋delete は Delete になるので両方受け付ける。結果画面（active＝false）でも効かせる。
+	if key == KEY_BACKSPACE or key == KEY_DELETE:
+		if active or result_shown:
+			reset_flight(true)
+		return
 	if not active:
 		return
 	match key:
@@ -760,8 +766,6 @@ func _key_action(key: int, shift: bool) -> void:
 		KEY_BRACKETLEFT, KEY_BRACKETRIGHT:
 			FlightModel.clamp_trim(s, s.trim + (1.39 if key == KEY_BRACKETRIGHT else -1.39))
 			_flash("トリム " + _spd(s.trim))
-		KEY_BACKSPACE:
-			reset_flight(true)
 		KEY_M:
 			_flash("音 " + ("ON" if sound.toggle() else "OFF"))
 		KEY_V:
@@ -844,7 +848,7 @@ func _finish(title: String, text: String) -> void:
 		return
 	result_shown = true
 	active = false
-	result_label.text = title + "\n\n" + text + "\n\nEsc：メニューへ　Backspace：もう一度"
+	result_label.text = title + "\n\n" + text + "\n\nEsc：メニューへ　Backspace（Mac は delete）：もう一度"
 	track_view.visible = track.size() >= 2
 	if track_view.visible:
 		var pts := pattern_guide.pts if str(settings.pattern) != "off" else PackedVector3Array()
@@ -1290,7 +1294,7 @@ func _build_ui() -> void:
 	hb.add_child(hlab)
 	box.add_child(hb)
 	var help := Label.new()
-	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace やり直し"
+	help.text = "操作：←→ 補助翼　↑↓ 昇降舵（↓で機首上げ）　Z/X 方向舵　[ ] トリム\nB エアブレーキ（A/Q で少しずつ）　R 索の切り離し　E エンジン　W/S スロットル　C 視点\nG 上昇気流ガイド　L 場周ガイド　H 計器表示　V 録画　Shift+V 直近 30 秒を保存\nEsc 一時停止　Backspace（Mac は delete）やり直し"
 	help.add_theme_font_size_override("font_size", 15)
 	help.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(help)
