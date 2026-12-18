@@ -60,6 +60,8 @@ static func create(model: String, quality: int) -> AircraftVisual:
 	v._setup_wing(model)
 	v._setup_prop_discs()
 	v.gear_swing = GEAR_SWING_BY_MODEL.get(model, GEAR_SWING)
+	if model == "shinden":
+		v._matte_paint(root, 0.15)
 	if model == "extra_330":
 		v.ground_pitch = 0.20
 		v.main_contact = Vector3(0, -1.12, -0.92)
@@ -67,6 +69,19 @@ static func create(model: String, quality: int) -> AircraftVisual:
 		if p2 is Node3D:
 			p2.visible = false
 	return v
+
+
+# 濃い色のつや消し塗装（震電）：浅い角度から見たとき空の映り込みで白っぽく見えないよう、塗装面の鏡面反射を弱める。
+# 塗装が剥げた地金（metallic）の光り方は変わらない
+func _matte_paint(n: Node, specular: float) -> void:
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		var mesh := (n as MeshInstance3D).mesh
+		for i in mesh.get_surface_count():
+			var m := mesh.surface_get_material(i) as BaseMaterial3D
+			if m != null and m.resource_name.contains("airframe"):
+				m.metallic_specular = specular
+	for c in n.get_children():
+		_matte_paint(c, specular)
 
 
 # 操縦席の人：機体の glb の簡単な人形（pilot_1・pilot_2 の下の胴と頭）を、

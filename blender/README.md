@@ -9,7 +9,7 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 | `aircraft/duo_discus_t.py` | `assets/data/models/duo_discus_t.glb`（LOD0）・`duo_discus_t_lod1.glb`（LOD1） | 複座グライダー Duo Discus T の外形 |
 | `aircraft/super_dimona.py` | `super_dimona.glb`・`super_dimona_lod1.glb` | モーターグライダー Super Dimona TC100（赤い 2 本線、白いプロペラの先端だけ赤） |
 | `aircraft/extra_330.py` | `godot/data/models/extra_330.glb`・`extra_330_lod1.glb` | 曲技機 Extra 330LX 風の低翼タンデム尾輪機（Godot 専用。白地に赤い翼端・方向舵、登録記号なし）。地上の尾下がり角は AircraftVisual が付ける |
-| `aircraft/shinden.py` | `godot/data/models/shinden.glb`・`shinden_lod1.glb` | 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機、エンテ型・推進式。Godot 専用）。先尾翼・後退翼の中ほどの垂直尾翼 2 枚と小輪・6 翅プロペラ・引き込み脚。海軍機の濃緑と明灰白、日の丸と黄色の識別帯。機首の機銃は見た目だけ |
+| `aircraft/shinden.py` | `godot/data/models/shinden.glb`・`shinden_lod1.glb` | 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機、エンテ型・推進式。Godot 専用）。先尾翼・後退翼の後ろ寄りに付く垂直尾翼 2 枚と小輪・枠つきの天蓋・胴体側面の空気取り入れ口・幅広の 6 翅プロペラ・引き込み脚と脚カバー。濃緑と明灰白、日の丸と黄色の識別帯（部隊記号・文字は無し）。外板の継ぎ目・鋲の列・塗装の剥げ（地金）・排気のすすは焼き込み。機首上面の機銃口は見た目だけ |
 | `aircraft/hondajet.py` | `godot/data/models/hondajet.glb`・`hondajet_lod1.glb` | HondaJet HA-420 風の小型ビジネスジェット（Godot 専用）。主翼の上のエンジン（OTWEM）・T 尾翼・ウイングレット・引き込み脚。白地に銀灰と紺の細線の架空の塗装（メーカーのロゴ・塗装と登録記号は入れない） |
 | `props/glider_trailer.py` | `glider_trailer.glb`・`_lod1` | グライダー運搬用の密閉トレーラー（ピストの横に 3 台） |
 | `props/windsock.py` | `windsock.glb`・`_lod1` | 吹き流し（風向で回り、風が弱いと垂れる） |
@@ -47,7 +47,7 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 
 1. 塗装面を UV 展開して 1 枚のアトラスに
 2. Cycles で位置・法線・接線・部品の種類・元の色・ざらつき・AO をテクセルごとに焼く
-3. numpy で、機体ごとの `surface_features(S)` が汚れや線を描く（`S.bugs`（前縁の虫）・`S.line`（パネルラインの溝）・`S.screws`（ビス）・`S.grime`（流れ方向のすじ汚れ）・`S.paint`（テープ・シール・滑り止め））
+3. numpy で、機体ごとの `surface_features(S)` が汚れや線を描く（`S.paint(..., metal=1.0)` で地金も。`S.bugs`（前縁の虫）・`S.line`（パネルラインの溝）・`S.screws`（ビス）・`S.grime`（流れ方向のすじ汚れ）・`S.paint`（テープ・シール・滑り止め））
 4. 溝やビスの高さの勾配から接空間の法線マップを作る
 
 1 機 2048 px で 10 分ほど（4 コアの CPU）。描く内容の座標はシム座標（m）なので、場所を直すときはスクリプトの数字を変えるだけです。

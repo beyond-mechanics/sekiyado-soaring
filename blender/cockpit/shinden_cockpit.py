@@ -64,11 +64,48 @@ def section(z):
     return rx, yc, yt - yc, yc - yb, 2.0, 2.2
 
 
+def canopy_bars(M, kc=12, k=0.990):
+    """天蓋の枠の内側（外形の shinden.py と同じ位置：引き戸の桟と前後の枠・後ろの固定部のてっぺんの桟）。"""
+    def pt(z, phi):
+        q = SH.fuse_point(z, math.pi / 2 - phi)
+        yc = SH.fuse_point(z, 0.0).y
+        return C.sim(q.x * k, yc + (q.y - yc) * k, z)
+
+    def glass(z):
+        return max(SH.canopy_limit(z) - 0.07, 0.0)
+
+    def band(name, rows):
+        ob = C.grid_mesh(name, rows, closed_u=False, mats=[M['frame']])
+        bpy.context.scene.collection.objects.link(ob)
+        P.solidify(ob, 0.006, 0)
+        return ob
+    out = []
+    hw = SH.HOOP_HW
+    for i, h in enumerate(SH.HOOPS):
+        rows = []
+        for j in range(33):
+            u = j / 16 - 1
+            rows.append([pt(h - hw, u * glass(h - hw)), pt(h + hw, u * glass(h + hw))])
+        out.append(band(f'canopy_hoop_{i}', rows))
+    spans = (('rail', SH.HOOPS[0], SH.HOOPS[2], kc // 2, (-1, 1)), ('spine', SH.HOOPS[2], SH.CANOPY[1] - 0.06, 0, (1,)))
+    for nm, z0, z1, cell, sides in spans:
+        for side in sides:
+            rows = []
+            for j in range(17):
+                z = z0 + (z1 - z0) * j / 16
+                g = glass(z)
+                a, b = (-g / kc, g / kc) if cell == 0 else (side * g * cell / kc, side * g * (cell + 1) / kc)
+                rows.append([pt(z, a), pt(z, b)])
+            out.append(band(f'canopy_{nm}_{"R" if side > 0 else "L"}', rows))
+    return out
+
+
 def build():
     M = P.materials(COLORS)
     objs = []
     o, _ = P.shell_rim_frame(SH, M, (-2.50, 0.3), frame_w=0.06, floor_y=-0.25, bulkhead_z=-2.45)
     objs += o
+    objs += canopy_bars(M)
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
 
