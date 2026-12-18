@@ -324,20 +324,79 @@ def build_gear(M, detail):
     parts += build_wheel(M, 'wheel_tail', V((0, ybt - 0.015, zt)), 0.065, 0.04, 16 if detail else 8, detail)
     if detail:
         _, _, yb = fuse_at(c.z)
+        # 主脚扉：胴体下面の外板を切り取った形の薄い板を、外側の縁を軸に開く（左右 2 枚）
+        za, zb, half, open_a = c.z - 0.36, c.z + 0.30, 0.34, 1.30
         for side in (-1, 1):
-            d = C.box('gear_door_' + ('R' if side > 0 else 'L'), 0.008, 0.17, 0.60, M['white'], bevel=0.003)
-            d.location = sim(side * 0.11, yb - 0.065, c.z - 0.02)
-            d.rotation_euler = (0, side * 0.12, 0)
-            parts.append(d)
+            rows = []
+            for j in range(13):
+                z = za + (zb - za) * j / 12
+                hinge = fuse_point(z, -math.pi / 2 + side * half)
+                outer, inner = [], []
+                for k in range(7):
+                    a = -math.pi / 2 + side * half * k / 6
+                    pt = fuse_point(z, a)
+                    d = pt - hinge
+                    co, si = math.cos(side * open_a), math.sin(side * open_a)    # 軸（前後方向）まわりに外へ開く
+                    q = hinge + V((d.x * co - d.y * si, d.x * si + d.y * co, 0))
+                    outer.append(q); inner.append(q + V((0.014 * side * si, -0.014 * side * co, 0)))   # 板の厚み（開いた向きの内側へ）
+                rows.append([sim(*q) for q in outer] + [sim(*q) for q in reversed(inner)])
+            door = C.grid_mesh('gear_door_' + ('R' if side > 0 else 'L'), rows, closed_u=True, cap_ends=True, mats=[M['white']])
+            C.set_auto_smooth(door, 40)
+            parts.append(door)
         well = C.box('gear_well', 0.2, 0.05, 0.6, M['dark'])
         well.location = sim(0, yb + 0.015, c.z - 0.02)
         parts.append(well)
-        # 曳航フック（機首下）
-        hook = C.box('tow_hook_fairing', 0.05, 0.03, 0.08, M['metal'])
-        _, _, yb2 = fuse_at(-3.55)
-        hook.location = sim(0, yb2 + 0.005, -3.55)
-        parts.append(hook)
+        # 主脚：車軸の左右から前上へ伸びる腕（引き込み式の鋼管）と、後ろの支柱。ドラムブレーキ
+        for side in (-1, 1):
+            sx = side * (wdt * 0.5 + 0.03)
+            sn = 'R' if side > 0 else 'L'
+            parts.append(C.tube(f'gear_arm_{sn}', [V((sx, c.y, c.z)), V((sx, c.y + 0.16, c.z - 0.14)), V((sx * 0.9, yb + 0.04, c.z - 0.24))], 0.014, 8, M['metal']))
+            parts.append(C.tube(f'gear_stay_{sn}', [V((sx, c.y + 0.02, c.z + 0.01)), V((sx * 0.9, yb + 0.04, c.z + 0.20))], 0.010, 8, M['metal']))
+        axle = C.cylinder('gear_axle', 0.016, wdt + 0.09, 10, M['metal'], axis='x')
+        axle.location = sim(c.x, c.y, c.z)
+        parts.append(axle)
+        # 曳航フック：機首下（航空機曳航用）と主輪の前（ウインチ用の重心フック）
+        for nm, zh in (('tow_hook_fairing', -3.55), ('cg_hook', c.z - 0.52)):
+            _, _, yb2 = fuse_at(zh)
+            hook = C.box(nm, 0.045, 0.028, 0.075, M['metal'], bevel=0.006)
+            hook.location = sim(0, yb2 + 0.004, zh)
+            parts.append(hook)
+            parts.append(C.tube(nm + '_ring', [V((0, yb2 - 0.012, zh - 0.02)), V((0, yb2 - 0.030, zh - 0.005)), V((0, yb2 - 0.012, zh + 0.02))], 0.005, 6, M['metal']))
+        # 翼端のそり（翼端を地面に置くときの保護）
+        for side in (-1, 1):
+            xs = 9.55
+            pw = C.lerp_stations(WING_LE, xs)
+            y0 = dihedral(xs) - 0.05 * pw['c']
+            z0 = pw['z'] + 0.35 * pw['c']
+            parts.append(C.tube('tip_skid_' + ('R' if side > 0 else 'L'),
+                                [V((side * xs, y0 + 0.01, z0 - 0.07)), V((side * xs, y0 - 0.03, z0 - 0.02)), V((side * xs, y0 - 0.035, z0 + 0.04)), V((side * xs, y0 + 0.01, z0 + 0.10))],
+                                0.009, 8, M['dark']))
     return parts
+
+
+def build_dv_window(M):
+    """キャノピー左側の小窓（引き戸式の通気・視界窓）の枠と、つまみ。"""
+    za, zb, a0, a1 = -2.78, -2.50, math.pi / 2 + 0.50, math.pi / 2 + 0.86
+    loop = []
+    n = 6
+    for k in range(n + 1):
+        loop.append((za + (zb - za) * k / n, a0))
+    for k in range(1, n + 1):
+        loop.append((zb, a0 + (a1 - a0) * k / n))
+    for k in range(1, n + 1):
+        loop.append((zb + (za - zb) * k / n, a1))
+    for k in range(1, n + 1):
+        loop.append((za, a1 + (a0 - a1) * k / n))
+    pts = []
+    for z, a in loop:
+        pnt = fuse_point(z, a)
+        rx, yt, yb = fuse_at(z)
+        out = (pnt - V((0, yb + 0.52 * (yt - yb), z))).normalized()
+        pts.append(pnt + out * 0.003)
+    frame = C.tube('dv_window_frame', pts, 0.0035, 6, M['frame'])
+    pk = fuse_point(zb - 0.03, (a0 + a1) / 2)
+    knob = C._ellipsoid('dv_window_knob', (pk.x - 0.006, pk.y, pk.z), (0.007, 0.007, 0.007), M['frame'], 8, 6)
+    return [frame, knob]
 
 
 def build_decals(M, fuselage):
@@ -390,7 +449,7 @@ def build(detail=True):
         if o.parent is None:
             o.parent = root
     if detail:
-        for d in build_decals(M, fuse) + build_yaw_string(M, fuse):
+        for d in build_decals(M, fuse) + build_yaw_string(M, fuse) + build_dv_window(M):
             for c in d.users_collection:
                 c.objects.unlink(d)
             col.objects.link(d); d.parent = root
@@ -457,6 +516,11 @@ def surface_features(S):
     ax = np.abs(x)
     fu, wing, ctl, tail, wl, other = (S.where(1), S.where(2), S.where(3), S.where(4), S.where(5), S.where(6))
     up, down, side = N[:, 1] > 0.35, N[:, 1] < -0.2, np.abs(N[:, 0]) > 0.6
+    # 機首の紺の塗り分けの縁：焼いた色はテクセルの大きさで階段状になるので、境目の前後 3 cm を式で塗り直す
+    band = fu & (np.abs(z - NOSE_PAINT) < 0.03)
+    t = smoothstep_np(NOSE_PAINT + 0.0025, NOSE_PAINT - 0.0025, z)[:, None]
+    edge = np.array([[0.80, 0.80, 0.775]]) * (1 - t) + np.array([[0.025, 0.045, 0.22]]) * t
+    S.base = np.where(band[:, None], edge, S.base)
     # 前縁の虫（主翼・尾翼が多く、胴体の機首は少し）
     S.bugs(np.where(fu, 0.5, np.where(other, 0.0, 1.0)))
     # エンジン室の扉（胴体上面、主翼の後ろ。左右 2 枚）
@@ -467,6 +531,22 @@ def surface_features(S):
     # 主翼の付け根・水平尾翼の付け根・ウイングレットの継ぎ目のテープ
     tape = (wing & (ax < 0.40)) | (tail & (y > 1.40) & (ax < 0.10) & (np.abs(N[:, 1]) > 0.4)) | (wl & (y < 0.83))
     S.paint((0.90, 0.905, 0.91), tape * 0.9, rough=0.42, height=0.00025)
+    # 舵のすき間をふさぐテープ（補助翼のヒンジ線の上面、少し盛り上がってつやが違う）
+    zl_, c_ = _wing_np(ax)
+    f = (z - zl_) / np.maximum(c_, 0.05)
+    seal = wing & up & (ax > AIL[0]) & (ax < AIL[1]) & (f > AIL[2] - 0.045) & (f < AIL[2] + 0.004)
+    S.paint((0.90, 0.905, 0.91), seal * 0.9, rough=0.40, height=0.0003)
+    # 主翼下面の乱流テープ（ジグザグ、翼弦の 68 % あたり）
+    zig = np.abs(np.mod(ax / 0.024, 1.0) - 0.5) * 2.0 * 0.010
+    dzz = np.abs((f - 0.68) * c_ - zig + 0.005)
+    turb = wing & down & (ax > 0.55) & (ax < 9.3)
+    S.paint((0.88, 0.885, 0.89), smoothstep_np(0.0055, 0.0035, dzz) * turb, rough=0.5, height=0.0005)
+    # 水バラストの排水口（主翼下面の付け根寄り）と胴体下面の水抜き孔
+    for hx in (0.85,):
+        zl2, c2 = _wing_np(hx)
+        d = np.hypot(ax - hx, z - (zl2 + 0.42 * c2))
+        S.line(d - 0.016, width=0.0012, mask=wing & down)
+        S.paint((0.03, 0.03, 0.03), smoothstep_np(0.011, 0.008, d) * (wing & down))
     # 主翼上面の水バラストの給水口
     zl, c = _wing_np(1.10)
     d = np.hypot(ax - 1.10, z - (zl + 0.30 * c))

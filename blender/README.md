@@ -6,8 +6,8 @@ glTF（`.glb`）に書き出します。手で作ったモデルと同じく、�
 
 | スクリプト | 出力 | 内容 |
 |---|---|---|
-| `aircraft/duo_discus_t.py` | `assets/data/models/duo_discus_t.glb`（LOD0）・`duo_discus_t_lod1.glb`（LOD1） | 複座グライダー Duo Discus T の外形 |
-| `aircraft/super_dimona.py` | `super_dimona.glb`・`super_dimona_lod1.glb` | モーターグライダー Super Dimona TC100（赤い 2 本線、白いプロペラの先端だけ赤） |
+| `aircraft/duo_discus_t.py` | `assets/data/models/duo_discus_t.glb`（LOD0）・`duo_discus_t_lod1.glb`（LOD1） | 複座グライダー Duo Discus T の外形。主脚（開いた扉 2 枚・鋼管の腕と支柱・車軸）、機首下と主輪の前の曳航フック、翼端のそり、キャノピー左の小窓。表面は補助翼のすき間のテープ・主翼下面のジグザグの乱流テープ・排水口も焼き込み |
+| `aircraft/super_dimona.py` | `super_dimona.glb`・`super_dimona_lod1.glb` | モーターグライダー Super Dimona TC100（赤い 2 本線、白いプロペラの先端だけ赤）。カウル前面にスピナーと左右の冷却空気の取り入れ口・あご下の口・着陸灯、前脚は 1 本の支柱とフォーク、翼端の航法灯（左赤・右緑）・垂直尾翼の上の衝突防止灯・左翼下のピトー管・尾部のスキッド |
 | `aircraft/extra_330.py` | `godot/data/models/extra_330.glb`・`extra_330_lod1.glb` | 曲技機 Extra 330LX 風の低翼タンデム尾輪機（Godot 専用。白地に赤い翼端・方向舵、登録記号なし）。地上の尾下がり角は AircraftVisual が付ける |
 | `aircraft/shinden.py` | `godot/data/models/shinden.glb`・`shinden_lod1.glb` | 九州飛行機 J7W1 震電（1945 年の試作局地戦闘機、エンテ型・推進式。Godot 専用）。先尾翼・後退翼の後ろ寄りに付く垂直尾翼 2 枚と小輪・枠つきの天蓋・胴体側面の空気取り入れ口・幅広の 6 翅プロペラ・引き込み脚と脚カバー。濃緑と明灰白、日の丸と黄色の識別帯（部隊記号・文字は無し）。外板の継ぎ目・鋲の列・塗装の剥げ（地金）・排気のすすは焼き込み。機首上面の機銃口は見た目だけ |
 | `aircraft/hondajet.py` | `godot/data/models/hondajet.glb`・`hondajet_lod1.glb` | HondaJet HA-420 風の小型ビジネスジェット（Godot 専用）。主翼の上のエンジン（OTWEM）・T 尾翼・ウイングレット・引き込み脚。白地に銀灰と紺の細線の架空の塗装（メーカーのロゴ・塗装と登録記号は入れない） |
@@ -39,6 +39,8 @@ python blender/aircraft/duo_discus_t.py --out assets/data/models
 - `--size`：焼き込むテクスチャの大きさ（既定 2048。LOD1 はその 1/4）。`--no-bake` で焼き込みを省くと数十秒で終わります（形だけ確かめるとき）
 - Godot での見え方は `godot --path godot -s res://tools/model_preview.gd -- duo_discus_t 出力先 "" agx`（Compatibility 描画、空と太陽は main.gd と同じ）
 
+glb を作り直して Godot に入れるときは、`python3 godot/tools/extract_glb_textures.py godot/data/models/<機体>.glb godot/data/models/<機体>_lod1.glb` で埋め込みのテクスチャを glb の隣（`<機体>_<機体>_base.jpg` など）へ書き出し、`godot/.godot/imported/<機体>*` を消してから `godot --headless --path godot --import` を実行します（Godot は隣に取り出し済みの画像があるとそれを使い続け、消しただけでは取り出しに失敗することがあります）。Duo・Dimona を `node godot/tools/sync_data.mjs` で写すと `godot/data/terrain_*.jpg` も `assets/data` の版で上書きされるので、そちらは `git checkout` で戻します。
+
 GitHub Actions の「Blender models」は手動実行だけです（使用量の節約）。Actions タブから Run workflow で Blender 4.2 LTS と 5.2 LTS の両方で実行し、`.glb` とプレビューを成果物に残します。
 
 ## 表面の焼き込み（`surface.py`）
@@ -49,6 +51,8 @@ GitHub Actions の「Blender models」は手動実行だけです（使用量の
 2. Cycles で位置・法線・接線・部品の種類・元の色・ざらつき・AO をテクセルごとに焼く
 3. numpy で、機体ごとの `surface_features(S)` が汚れや線を描く（`S.paint(..., metal=1.0)` で地金も。`S.bugs`（前縁の虫）・`S.line`（パネルラインの溝）・`S.screws`（ビス）・`S.grime`（流れ方向のすじ汚れ）・`S.paint`（テープ・シール・滑り止め））
 4. 溝やビスの高さの勾配から接空間の法線マップを作る
+
+細い帯や文字（`stripe_red`・`stripe_blue`）は焼かずに形のまま残します（`keep`。焼くとテクセルの大きさで縁が階段状になるため）。
 
 1 機 2048 px で 10 分ほど（4 コアの CPU）。描く内容の座標はシム座標（m）なので、場所を直すときはスクリプトの数字を変えるだけです。
 
