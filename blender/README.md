@@ -39,7 +39,7 @@ python blender/aircraft/duo_discus_t.py --out assets/data/models
 - `--size`：焼き込むテクスチャの大きさ（既定 2048。LOD1 はその 1/4）。`--no-bake` で焼き込みを省くと数十秒で終わります（形だけ確かめるとき）
 - Godot での見え方は `godot --path godot -s res://tools/model_preview.gd -- duo_discus_t 出力先 "" agx`（Compatibility 描画、空と太陽は main.gd と同じ）
 
-glb を作り直して Godot に入れるときは、機体の glb の隣に取り出された古いテクスチャ（`godot/data/models/<機体>_<機体>_base.jpg` など）と `godot/.godot/imported/<機体>*` を消してから `godot --headless --path godot --import` を実行します（消さないと古いテクスチャのまま取り込まれます。取り込みに失敗して `.jpg.import` が書き換わったままだと取り出されないので、そのときは `git checkout godot/data/models/<機体>*.import` で戻してからやり直す）。Duo・Dimona を `node godot/tools/sync_data.mjs` で写すと `godot/data/terrain_*.jpg` も `assets/data` の版で上書きされるので、そちらは `git checkout` で戻します。
+glb を作り直して Godot に入れるときは、`python3 godot/tools/extract_glb_textures.py godot/data/models/<機体>.glb godot/data/models/<機体>_lod1.glb` で埋め込みのテクスチャを glb の隣（`<機体>_<機体>_base.jpg` など）へ書き出し、`godot/.godot/imported/<機体>*` を消してから `godot --headless --path godot --import` を実行します（Godot は隣に取り出し済みの画像があるとそれを使い続け、消しただけでは取り出しに失敗することがあります）。Duo・Dimona を `node godot/tools/sync_data.mjs` で写すと `godot/data/terrain_*.jpg` も `assets/data` の版で上書きされるので、そちらは `git checkout` で戻します。
 
 GitHub Actions の「Blender models」は手動実行だけです（使用量の節約）。Actions タブから Run workflow で Blender 4.2 LTS と 5.2 LTS の両方で実行し、`.glb` とプレビューを成果物に残します。
 
