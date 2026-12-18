@@ -263,6 +263,7 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
   const ph = {}, life = centers.filter(c => c.t && c.t.period > 0);
   const lifePuffs = puffs.filter(p => p.c && p.c.t.period > 0);
   const drift = atmo.windSpeed * atmo.profile(base);
+  const driftTo = atmo.windTo(base), ddx = Math.sin(driftTo), ddz = -Math.cos(driftTo);   // 雲底の高さの風向（地表より時計回り）
   let lastLife = -Infinity, lastShadow = 0, version = 0;
   function grow(time) {
     for (const c of life) {
@@ -270,7 +271,7 @@ export function buildClouds(scene, atmo, height, env, quality, enabled) {
       const a = ph.age;
       const g = smoothstep((a - 0.18) / 0.17) * (1 - smoothstep((a - 0.8) / 0.16)) * Math.sqrt(Math.max(0.5, ph.env > 0 ? ph.env : 0.8));
       const d = a > 0.8 ? drift * (a - 0.8) * c.t.period : 0;
-      c.g = g; c.x = c.x0 + ph.ox + atmo.wdx * d; c.z = c.z0 + ph.oz + atmo.wdz * d;
+      c.g = g; c.x = c.x0 + ph.ox + ddx * d; c.z = c.z0 + ph.oz + ddz * d;
       c.size = c.size0 * g; c.tall = c.tall0 * g;
     }
     for (const p of lifePuffs) {

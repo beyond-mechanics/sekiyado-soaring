@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | `SekiyadoUE/Source/SekiyadoUE/FlightCore/` | 飛行コア（大気・飛行モデル・曳航）。`src/sim/*.js` の 1 対 1 移植、UE 非依存の C++17 | 不要 |
 | `SekiyadoUE/` | UE プロジェクト。`GliderPawn`（固定 120 Hz で飛行コアを回す）、簡易 HUD、GameMode | 要 |
-| `tests/` | JS 版と C++ 版の一致テスト（7 シナリオ：滑空・サーマル旋回・失速・バンク補助・着陸・ダイモナ離陸・航空機曳航） | 不要 |
+| `tests/` | JS 版と C++ 版の一致テスト（18 シナリオ：滑空・サーマル旋回・失速・スピンと回復・バンク補助・着陸・横風着陸・バウンド・水バラスト・風の層・ダイモナ離陸・航空機曳航・ウインチ曳航） | 不要 |
 | `tools/make_landscape_heightmap.mjs` | 同梱標高データ → Landscape 用 16bit 高さマップ＋読み込み設定 | 不要 |
 
 座標：飛行コアは JS 版と同じ x=東・y=上・z=南（m）。UE は X=北・Y=東・Z=上（cm）。変換は `SekiyadoCoords.h` だけで行います。

@@ -95,6 +95,7 @@ func update(time: float, dt: float) -> void:
 			if on:
 				var c := atmo.thermal_center(r.t, r.alt)
 				r.node.position = Vector3(c.x + _ph.ox, height.call(c.x, c.y) + r.alt, c.y + _ph.oz)
+				r.node.scale = Vector3.ONE * (r.t.r * Atmo.thermal_width(r.alt / atmo.cloud_base))   # 低い所ほど細い
 				r.mat.albedo_color.a = 0.08 + 0.18 * minf(1.0, _ph.env)
 	var last = null
 	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -1e5, 0))
