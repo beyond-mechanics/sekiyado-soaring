@@ -32,7 +32,7 @@ void StepWinch(WinchState& w, const FlightState& s, double dt, Force& out) {
   cmd *= 1 - 0.75 * Smooth((w.angle - 45 * kPi / 180) / (20 * kPi / 180));
   const double rate = w.time < 2 ? 0.6 : 1.2;
   w.throttle += Max(-rate * dt, Min(rate * dt, cmd - w.throttle));
-  const double Tmax = P.maxTensionG * s.a->mass * kG;
+  const double Tmax = P.maxTensionG * (s.a->mass + s.ballast) * kG;
   const double T = w.throttle * Min(Tmax, P.power / Max(1, w.reelSpeed));
   w.tension = T;
   out.x = ux * T; out.y = uy * T; out.z = uz * T;
@@ -47,7 +47,7 @@ bool ReleaseWinch(WinchState& w, const FlightState& s, const std::string& reason
 
 double WinchPitchBias(const WinchState& w, const FlightState& s) {
   if (!w.attached) return 0;
-  const double k = w.tension / (Winch().maxTensionG * s.a->mass * kG);
+  const double k = w.tension / (Winch().maxTensionG * (s.a->mass + s.ballast) * kG);
   return k * (s.onGround ? 0.45 : 0.08);
 }
 

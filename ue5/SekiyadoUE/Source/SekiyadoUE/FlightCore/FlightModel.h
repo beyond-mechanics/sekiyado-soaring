@@ -15,6 +15,13 @@ struct AircraftParams {
   double mu, brakeMu, rollRate, power, propEff, staticThrust;
   double rollTau;                       // ロール応答の時定数 [s]
   double CLhi, kHi, CLlo, kLo;          // 層流バケットの外で増える形状抗力（JS 版 profileCD）
+  // 以下は JS 版 AIRCRAFT の説明を参照（どれも推定）
+  double spinRate;                      // 自転（スピン）の旋転の速さの目安 [rad/s]。0 なら自転しない
+  double brakeLift;                     // エアブレーキ全開で失う揚力の割合
+  bool monoWheel;                       // 主輪が 1 個（地上では補助翼で翼を水平に保つ）
+  double tipAngle;                      // 翼端が地面に着く傾き [rad]
+  double loopGain;                      // 横滑りしたときの偏揺れ（正＝グラウンドループしやすい）
+  double ballastMax;                    // 水バラストの最大量 [kg]
 };
 double ProfileCD(const AircraftParams& a, double CL);
 
@@ -38,12 +45,20 @@ struct Touchdown {
   double vs = 0, bank = 0, speed = 0, groundSpeed = 0;
   bool onRunway = false;
   double along = 0, cross = 0;
+  double drift = 0;        // 接地時の偏流（機首と進む向きの差）[rad]
+  int bounces = 0;         // 跳ねた回数
+  double heading = 0;      // 接地したときの機首方位
+  double swing = 0;        // 着陸滑走で機首が振れた最大の角度 [rad]（グラウンドループの判定）
+  bool wingDrag = false;   // 翼端が地面を擦った
 };
 
 struct FlightState {
   const AircraftParams* a = nullptr;
   double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
   double heading = 0, bank = 0, pitch = 0, alpha = 0, beta = 0, p = 0;   // p：ロール速度 [rad/s]
+  double spin = 0;      // 自転（スピン）の旋転の速さ [rad/s]（右回りが正）
+  double ballast = 0;   // 水バラスト [kg]
+  int bounces = 0;      // 着陸で跳ねた回数
   double airspeed = 0, ias = 0;   // 真対気速度と指示対気速度 [m/s]
   bool onGround = false, hasFlown = false;
   double trim = 0, brake = 0, stall = 0, te = 0, teRaw = 0, lift = 0, g = 1;
@@ -62,10 +77,11 @@ using HeightFn = std::function<double(double x, double z)>;
 
 FlightState CreateState(const AircraftParams& a, double x, double y, double z, double heading, bool onGround);
 void Launch(FlightState& s, double speed);   // 空中スタート
-double TrimAlpha(const AircraftParams& a, double v);
+double TotalMass(const FlightState& s);   // いまの全備重量 [kg]（水バラスト込み）
+double TrimAlpha(const AircraftParams& a, double v, double mass = -1);
 void StepFlight(FlightState& s, const ControlInput& input, double dt, const Atmosphere& atmo, const HeightFn& height, bool assist,
                 const Force* ext = nullptr);
-double StallSpeed(const AircraftParams& a);
+double StallSpeed(const AircraftParams& a, double mass = -1);
 double ClampTrim(FlightState& s, double v);
 
 }  // namespace sekiyado
