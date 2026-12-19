@@ -45,7 +45,8 @@ void fragment() {
 	ALBEDO = tint * a;
 	METALLIC = 0.0;
 	ROUGHNESS = 0.02;
-	SPECULAR = 0.9;
+	// 空の映り込み（環境光の反射）は従来どおり透け具合で薄める。premultiplied では薄まらず、太陽側の空が画面いっぱいに白くにじんだ
+	SPECULAR = 0.9 * a;
 	ALPHA = a;
 	// ほこり：数 mm の粒（画素より細かくなる遠目では薄い霞に置き換えて、ちらつかないように）
 	float px = length(fwidth(opos));                         // 1 画素の大きさ [m]
@@ -63,7 +64,9 @@ void light() {
 	// 表面での太陽のきらめき（磨いたアクリルの鋭いハイライト）
 	vec3 h = normalize(VIEW + LIGHT);
 	float nh = max(dot(NORMAL, h), 0.0);
-	float spec = pow(nh, 1800.0) * 60.0 * (0.04 + 0.96 * fres);
+	// 映り込みは太陽と目がガラスの同じ側にあるときだけ（ガラス越しに太陽を見るときは H が定まらず、画面全体がにじんでいた）
+	float same_side = smoothstep(0.0, 0.05, dot(NORMAL, LIGHT)) * smoothstep(0.0, 0.05, dot(NORMAL, VIEW));
+	float spec = pow(nh, 1800.0) * 60.0 * (0.04 + 0.96 * fres) * same_side;
 	// ほこりの前方散乱：視線が太陽に近いほど強く光る（太陽から 30° ほど外れるとほぼ消える）
 	float fwd = max(dot(-VIEW, LIGHT), 0.0);
 	float glow = pow(fwd, 12.0) * 0.8 + pow(fwd, 80.0) * 1.2 + 0.01;
