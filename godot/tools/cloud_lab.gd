@@ -80,6 +80,7 @@ func _initialize() -> void:
 	root3.add_child(vc)
 	vc.build(cl, atmo, func(_x, _z): return 0.0)
 	vc.visible = true
+	vc.material.set_shader_parameter("tower", float(args.get("tower", "0.5")))
 	_sun = sun
 	_env = env
 
