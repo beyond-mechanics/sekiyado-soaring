@@ -453,7 +453,9 @@ func _apply_weather() -> void:
 	volume_clouds.visible = vol
 	if vol:
 		volume_clouds.build(clouds, atmo, height)
-		volume_clouds.set_light(sun, world_env.environment)
+		volume_clouds.set_light(sun, world_env.environment, _twilight)
+		if shot_args.has("oldclouds"):   # 画面確認用：2026-12-18 までの丸いドームの形（比較用）
+			volume_clouds.material.set_shader_parameter("tower", 0.0)
 	terrain.set_cloud_shadow(clouds.shadow_tex, clouds.shadow_params())
 	grass.sync_params(terrain.materials[0], Vector2(sin(atmo.wind_from + PI), -cos(atmo.wind_from + PI)) * atmo.wind_speed)
 	thermal_guide.build(atmo, height)
@@ -1391,10 +1393,19 @@ func _apply_quality() -> void:
 	_apply_golden()
 	if sun_rays:
 		sun_rays.set_quality(q if not shot_args.has("norays") else 0)
+	if shot_args.has("nodust"):   # 画面確認用：キャノピーのほこり・すり傷なし（従来の見た目）
+		(load("res://materials/canopy_glass.tres") as ShaderMaterial).set_shader_parameter("dust", 0.0)
 	if shot_args.has("nocoredark") and clouds and clouds.material:
 		clouds.material.set_shader_parameter("core_dark", 0.0)
 	get_viewport().scaling_3d_scale = 0.75 if q == 0 else 1.0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
+	# 画質「最高」：時間方向のなめらかさ（TAA）。立体雲のレイマーチの粒々（毎フレーム位置をずらしている）を数フレームで平均して消し、
+	# 電線・草・葉の輪郭のちらつきも抑える（--notaa で無効、比較用）
+	# TAA が輪郭も滑らかにするので、その間は MSAA を 2 倍に下げて重さを相殺する
+	var taa := fp and q >= 3 and not shot_args.has("notaa")
+	get_viewport().use_taa = taa
+	if taa:
+		get_viewport().msaa_3d = Viewport.MSAA_2X
 	RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else 2048, true)
 
 

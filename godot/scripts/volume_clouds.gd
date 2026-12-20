@@ -121,17 +121,21 @@ func build(clouds: Clouds, atmo: Atmo, height: Callable) -> void:
 
 
 # 太陽と霞の色（時刻で変わる）
-func set_light(sun: DirectionalLight3D, env: Environment) -> void:
+# twilight：日没後の暗さ（0＝昼〜1＝夜、main.gd の _twilight）。直射が消えた後の雲は空の光だけで、青灰色の影絵になる
+func set_light(sun: DirectionalLight3D, env: Environment, twilight := 0.0) -> void:
 	var d := sun.global_transform.basis.z.normalized()
 	material.set_shader_parameter("sun_dir", d)
 	var up := clampf(d.y * 1.8, 0.08, 1.0)
 	var sc := sun.light_color
 	material.set_shader_parameter("sun_col", Vector3(sc.r, sc.g, sc.b) * sun.light_energy * 1.5)
-	material.set_shader_parameter("amb_top", Vector3(0.62, 0.72, 0.9) * (0.55 + 1.0 * up) * 0.36)
+	# 日没後は天頂の空が暗く青くなる分だけ、雲の上から当たる空の光も暗く青く（以前は昼と同じで、薄明の空に白い雲が浮いていた）
+	var amb := Vector3(0.62, 0.72, 0.9).lerp(Vector3(0.36, 0.42, 0.66), twilight) * (0.55 + 1.0 * up) * 0.36 * (1.0 - 0.9 * pow(twilight, 0.6))
+	material.set_shader_parameter("amb_top", amb)
 	var fc := env.fog_light_color
 	# 雲の下側・影：空の青と霞の色の中間（影が茶色く汚れて見えないように）
 	material.set_shader_parameter("amb_bot", Vector3(fc.r, fc.g, fc.b).lerp(Vector3(0.55, 0.64, 0.82), 0.5) * (0.4 + 0.6 * up) * 0.28)
-	material.set_shader_parameter("fog_col", Vector3(fc.r, fc.g, fc.b))
+	# 遠くの雲が溶ける霞の色：薄明では、光る地平線の帯より雲が暗い影絵に見えるよう抑える（以前は遠くの雲だけ白く浮いた）
+	material.set_shader_parameter("fog_col", Vector3(fc.r, fc.g, fc.b) * (1.0 - 0.6 * twilight))
 	# 雲底に当たる地面の照り返し（田畑と街の平均的な色 × 日の強さ）
 	material.set_shader_parameter("ground_col", Vector3(0.20, 0.18, 0.14) * sun.light_energy * up)
 	# 太陽が低い（高度 25° 未満）ほど雲の上側を金色に

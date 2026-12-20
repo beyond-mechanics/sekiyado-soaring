@@ -30,6 +30,7 @@ uniform float golden = 0.0;     // 0〜1：太陽が低いほど 1（雲の上�
 uniform vec2 wind = vec2(0.0);
 uniform int steps = 128;
 uniform float sigma = 0.045;    // 雲の消散係数 [1/m]（濃さ 1 のとき）
+uniform float tower = 0.5;      // 0：従来の丸いドーム（縁へ薄く伸びて円盤・レンズのように見えた）、1：半球（横が立ちすぎて箱のよう）。中間が積雲らしい
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy * 2.0, 1.0, 1.0);
@@ -37,6 +38,17 @@ void vertex() {
 
 vec4 wx(vec2 xz) {
 	return texture(weather, (xz - weather_rect.xy) * weather_rect.z);
+}
+
+// 雲量（0〜1）から、その場所の雲頂の高さ（雲の厚さに対する割合）。
+// 従来の pow(cn, 0.7) は縁へなだらかに薄くなり、横から見ると空飛ぶ円盤のようだった。
+// 積雲は雲底から横がほぼ垂直に立ち上がり、頭が丸い（カリフラワー）ので、縁の内側ですぐ高くなるようにする
+float dome_top(float cn) {
+	// 分布図の雲量は中心からの距離のガウス（clouds の lump：f = exp(-1.6 q)、q＝(r/R)²）なので、q に戻して半球にする
+	float f = clamp((cn * 0.8 + 0.12) / 0.95, 1e-3, 1.0);
+	float q = -log(f) / 1.6;
+	float hemi = sqrt(max(0.0, 1.0 - q / 1.29));
+	return mix(pow(cn, 0.7), hemi, tower);
 }
 
 float remap(float v, float a, float b, float c, float d) {
@@ -56,7 +68,7 @@ float density(vec3 p, vec4 w, float lod, float time) {
 	float big = textureLod(big3, q / 2600.0, 0.0).r;
 	float cn = clamp((w.r - 0.12) / 0.8, 0.0, 1.0);
 	// ドームの高さ（0〜1）：中心は 1、縁へ向かって丸く下がる
-	float h_top = pow(cn, 0.7) * (0.85 + 0.25 * big);
+	float h_top = dome_top(cn) * (0.85 + 0.25 * big);
 	float dome = h_top - hf;
 	if (dome < -0.3) return 0.0;
 	// 大きなこぶ（積み重なった塔）と中くらいのこぶ：表面を外へ押し出す
@@ -65,7 +77,7 @@ float density(vec3 p, vec4 w, float lod, float time) {
 	float b2 = textureLod(noise3, wq / 520.0 + 0.27, 0.0).r;
 	float bump = (b1 - 0.5) * 0.7 + (b2 - 0.5) * 0.3;
 	// 底の近くはこぶを弱く（底は平ら）
-	bump *= 0.45 + 0.55 * smoothstep(0.0, 0.3, hf);
+	bump *= mix(0.45 + 0.55 * smoothstep(0.0, 0.3, hf), 0.4 + 0.9 * smoothstep(0.05, 0.6, hf), tower);   // 頭ほどもくもくを強く（カリフラワー）
 	float sd = dome + bump;   // 表面からの距離のようなもの（正が内側）
 	if (lod < 1.0 && sd > -0.06 && sd < 0.12) {
 		vec3 dq = wq / 170.0 + vec3(0.0, -time * 0.003, 0.0);
@@ -154,7 +166,7 @@ void fragment() {
 					vec3 sun_s = sun_col * mix(vec3(1.0), gold, smoothstep(0.2, 0.9, hf)) * (s0 * ph0 + s1 * ph1 * 0.6 + s2 * ph2 * 0.2) * 12.566 * 0.85 * powder;
 					// 空の光の遮られ方：雲の中で上に残っている厚さ（ドームの形から滑らかに見積もる）で暗くする
 					float cn = clamp((w.r - 0.12) / 0.8, 0.0, 1.0);
-					float above = max(pow(cn, 0.7) - hf, 0.0) * (w.g * 3000.0);
+					float above = max(dome_top(cn) - hf, 0.0) * (w.g * 3000.0);
 					float sky_vis = mix(0.3, 1.0, exp(-above * 0.004));
 					vec3 sky = mix(amb_bot, amb_top, 0.25 + 0.75 * hf) * sky_vis;
 					// 厚い雲の下の方は、太陽の光が雲の中を長く通ってくるので暗い（光の調べる距離 約 750 m を超える分の補い）
