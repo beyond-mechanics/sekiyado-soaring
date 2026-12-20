@@ -63,9 +63,11 @@ WING = [
 ]
 AIL = (4.05, 5.85, 0.74)
 FLAP = (0.85, 3.95, 0.70)
-NACELLE_X, NACELLE_Y, NACELLE_R = 2.05, 0.41, 0.37
+# 2026-12-20：真正面（台北・松山の写真）と真後ろの写真で、胴体の半幅 0.79 m を物差しにして測り直した。
+# ナセルの中心は中心線から約 1.5 m（胴体のすぐ横、主脚の真上）、高さは胴体の上の方（約 0.5）
+NACELLE_X, NACELLE_Y, NACELLE_R = 1.50, 0.50, 0.37
 NACELLE_Z = (0.86, 2.93)
-GEAR_MAIN = (1.30, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅
+GEAR_MAIN = (1.45, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅（写真では主脚はパイロンの真下）
 GEAR_NOSE = (-4.60, 0.20, 0.11)
 
 
@@ -191,13 +193,13 @@ def build_wing(M, side, m, nspan):
     ail = _hinged(f'aileron_{s}', wing_stations(side, a0 + 0.01, a1 - 0.01, max(2, nspan // 2)), hf, mats, max(6, m // 2), side, 'aileron', fm)
     ail['side'] = side
     parts.append(ail)
-    # ウイングレット：翼端から上へ約 0.6 m、後退して外へ少し傾ける
+    # ウイングレット：真正面・真後ろの写真では翼端から上へ約 0.9 m（ほぼ垂直で外へ少し傾く）、横からは大きく後退した細い板
     xt = WING[-1]['x']
     pt = C.lerp_stations(WING, xt)
     yt = dihedral(xt)
     wl = [{'le': V((side * (xt - 0.02), yt, pt['z'])), 'c': pt['c'], 'th': 0.10, 'up': V((side, 0, 0))},
-          {'le': V((side * (xt + 0.06), yt + 0.30, pt['z'] + 0.30)), 'c': 0.55, 'th': 0.09, 'up': V((side, -0.15, 0))},
-          {'le': V((side * (xt + 0.12), yt + 0.62, pt['z'] + 0.60)), 'c': 0.30, 'th': 0.08, 'up': V((side, -0.2, 0))}]
+          {'le': V((side * (xt + 0.04), yt + 0.30, pt['z'] + 0.34)), 'c': 0.56, 'th': 0.09, 'up': V((side, -0.08, 0))},
+          {'le': V((side * (xt + 0.10), yt + 0.88, pt['z'] + 0.86)), 'c': 0.30, 'th': 0.08, 'up': V((side, -0.12, 0))}]
     parts.append(C.loft_airfoil(f'winglet_{s}', wl, mats=[M['white']], m=m))
     for p in parts:
         C.set_auto_smooth(p, 40)
