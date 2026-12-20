@@ -11,3 +11,5 @@ node "$ROOT/godot/tests/make_reference.mjs" "$OUT"
 "$GODOT" --headless --path "$ROOT/godot" -s res://tests/flight_core_test.gd -- "$OUT"
 # 曲技（横転・宙返り）の判定
 "$GODOT" --headless --path "$ROOT/godot" -s res://tests/figure_judge_test.gd
+# 滑翔の道具（最適速度・最終滑空）
+"$GODOT" --headless --path "$ROOT/godot" -s res://tests/glide_computer_test.gd

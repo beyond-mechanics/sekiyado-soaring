@@ -383,7 +383,8 @@ def main(argv):
     for o in c1.objects:
         o.name = o.name.split('.')[0].replace('_lod1', '') + '_LOD1'
     if not a.no_bake:
-        keep = SF.KEEP + C.CABIN_KEEP + ('antenna_black', 'prop_black', 'prop_tip_yellow', 'spinner_red')
+        # 帯（赤・紺）は焼かずに形のまま残す（テクスチャに焼くと細い線の縁が階段状になる）
+        keep = SF.KEEP + C.CABIN_KEEP + ('antenna_black', 'prop_black', 'prop_tip_yellow', 'spinner_red', 'stripe_red', 'stripe_blue')
         SF.bake([r0], 'extra_330', a.tex, a.size, surface_features, part_of, keep=keep, hide=[c1])
         SF.bake([r1], 'extra_330_lod1', a.tex, a.size // 4, surface_features, part_of, keep=keep, normal=False, ao_samples=24, hide=[c0])
     os.makedirs(a.out, exist_ok=True)
