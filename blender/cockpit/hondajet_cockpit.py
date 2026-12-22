@@ -67,7 +67,7 @@ PANEL_TILT = math.radians(14)
 def section(z):
     rx, yt, yb = HJ.fuse_at(z)
     yc = yb + 0.52 * (yt - yb)
-    return rx, yc, yt - yc, yc - yb, 2.15, 2.3
+    return rx, yc, yt - yc, yc - yb, HJ.e_top(z), 2.3
 
 
 def yoke(name, pivot, M):
@@ -98,28 +98,31 @@ def yoke(name, pivot, M):
 
 # 窓の内側の縁（窓枠の内張り）。外形の窓は胴体の面ごとにガラスにするので、縁が面の大きさのギザギザになる
 # （外からは黒い塗りに隠れるが、室内からは見える）。その上に、角を丸めた滑らかな形の帯を内側から貼って隠す。
-TRIM_IN = 0.065       # 帯の窓側の縁：win_d がこの値の線（ガラスの面は win_d > 0.01、面の大きさは約 5 cm）
+TRIM_IN = 0.040       # 帯の窓側の縁：win_d がこの値の線（ガラスの面は win_d > 0.01、面の大きさは約 5 cm）
 TRIM_OUT = -0.05      # 帯の外側の縁（黒い塗り win_d > -0.02 の外まで）
 TRIM_ROUND = 0.015    # 角の丸み [m]（4 つの縁までの距離を滑らかな最小値でまとめる）
 TRIM_POST = 0.025     # 風防の真ん中の柱：中心線から窓側の縁まで TRIM_IN - TRIM_POST ≒ 4 cm
 TRIM_SCALE = 0.935    # 内壁（0.955、原点まわりに縮める）より 1〜2 cm 内側（近すぎると窓の下の縁で内壁が手前に出る）
-TRIM_CENTER = (-3.50, 0.50)  # 片側の窓の中ほど（z, 真上からの角度。_trim_d が最大の所）。ここから放射状に縁を探す
+TRIM_CENTER = {'front': (-3.86, 0.41), 'side': (-3.24, 0.65)}  # 窓ごとの中ほど（z, 真上からの角度。_trim_d が最大の所の近く）。ここから放射状に縁を探す
 
 
-def _trim_d(z, a):
-    """片側の窓の内側までの距離のめやす（角を丸めた win_d と、中心線の柱）。a は真上からの角度（負は反対側へ越えた所）。"""
+def _trim_d(z, a, part):
+    """片側の窓（part='front' は風防、'side' は側窓）の内側までの距離のめやす（角を丸めた win_d と、中心線の柱）。
+    a は真上からの角度（負は反対側へ越えた所）。風防と側窓は柱で分かれているので、窓ごとに縁を探す（ひと続きだと放射状に探せない）。"""
     p = HJ.fuse_point(z, math.pi / 2 - abs(a))
-    t = [float(x) for x in HJ.win_terms(z, p.y, math.cos(a))]
+    t = [float(x) for x in HJ.win_terms(z, p.y, HJ.normal_y(z, abs(a)))]
     t.append(a * HJ.fuse_at(z)[0] + TRIM_POST)
+    zp = float(HJ.post_z(p.y))
+    t.append((zp - z if part == 'front' else z - zp) - HJ.POST_HW)
     k = TRIM_ROUND
     m = min(t)
     return m - k * math.log(sum(math.exp(-(x - m) / k) for x in t))
 
 
-def _ray_hit(dz, da, c, t0=0.0, t1=2.0):
+def _ray_hit(dz, da, c, part, t0=0.0, t1=2.0):
     """窓の中ほどから (dz, da) の向きに進み、_trim_d が c になる所（二分法）。"""
-    z0, a0 = TRIM_CENTER
-    f = lambda t: _trim_d(z0 + dz * t, a0 + da * t) - c
+    z0, a0 = TRIM_CENTER[part]
+    f = lambda t: _trim_d(z0 + dz * t, a0 + da * t, part) - c
     if f(t0) < 0:
         return None
     lo, hi = t0, t1
@@ -133,14 +136,22 @@ def _ray_hit(dz, da, c, t0=0.0, t1=2.0):
 
 def window_trim(M, n=360):
     """左右の窓の内側の縁の帯。中心から放射状に、窓側の縁（TRIM_IN）と外側の縁（TRIM_OUT）を探して帯にする。"""
-    r = HJ.fuse_at(TRIM_CENTER[0])[0]
+    objs = []
+    for part in ('front', 'side'):
+        objs += _trim_part(M, part, n)
+    return objs
+
+
+def _trim_part(M, part, n):
+    zc, ac = TRIM_CENTER[part]
+    r = HJ.fuse_at(zc)[0]
     pairs = []
     for k in range(n):
         th = 2 * math.pi * k / n
         dz, da = math.cos(th), math.sin(th) / r      # z と弧の長さで等方的な向き
-        ti = _ray_hit(dz, da, TRIM_IN)
-        to = _ray_hit(dz, da, TRIM_OUT, t0=ti)
-        pairs.append(((TRIM_CENTER[0] + dz * ti, TRIM_CENTER[1] + da * ti), (TRIM_CENTER[0] + dz * to, TRIM_CENTER[1] + da * to)))
+        ti = _ray_hit(dz, da, TRIM_IN, part)
+        to = _ray_hit(dz, da, TRIM_OUT, part, t0=ti)
+        pairs.append(((zc + dz * ti, ac + da * ti), (zc + dz * to, ac + da * to)))
 
     def pt(z, a, side):
         q = HJ.fuse_point(z, math.pi / 2 - a)
@@ -152,7 +163,42 @@ def window_trim(M, n=360):
         rows.append(rows[0])
         if side < 0:
             rows = [list(reversed(rw)) for rw in rows]
-        ob = C.grid_mesh(f'window_trim_{"R" if side > 0 else "L"}', rows, closed_u=False, mats=[M['frame']])
+        ob = C.grid_mesh(f'window_trim_{part}_{"R" if side > 0 else "L"}', rows, closed_u=False, mats=[M['frame']])
+        bpy.context.scene.collection.objects.link(ob)
+        P.solidify(ob, 0.004, 0)
+        objs.append(ob)
+    return objs
+
+
+def _phi_at(z, y):
+    """胴体の断面で高さ y になる真上からの角度（上半分、二分法）。"""
+    lo, hi = 0.0, math.pi / 2
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if HJ.fuse_point(z, math.pi / 2 - mid).y > y else (lo, mid)
+    return lo
+
+
+def window_posts(M, n=24):
+    """風防と側窓の間の柱（外形の post_d と同じ位置）を内側から見せる帯。外形の柱は室内ビューでは裏面で描かないため。"""
+    objs = []
+    w = HJ.POST_HW + 0.015
+    for side in (1, -1):
+        rows = []
+        for k in range(n + 1):
+            y = 0.44 + (0.97 - 0.44) * k / n
+            zc = float(HJ.post_z(y))
+            row = []
+            if min(_phi_at(zc - w, y), _phi_at(zc + w, y)) < 0.45:
+                break          # 屋根の近く（外形でも柱は屋根の不透明な所に入る）。中心線へ回り込ませない
+            for dz in (-w, w):
+                z = zc + dz
+                a = _phi_at(z, y)
+                q = HJ.fuse_point(z, math.pi / 2 - a)
+                yc = HJ.fuse_point(z, 0.0).y
+                row.append(sim(side * q.x * TRIM_SCALE, yc + (q.y - yc) * TRIM_SCALE, z))
+            rows.append(row if side > 0 else row[::-1])
+        ob = C.grid_mesh(f'window_post_{"R" if side > 0 else "L"}', rows, closed_u=False, mats=[M['frame']])
         bpy.context.scene.collection.objects.link(ob)
         P.solidify(ob, 0.004, 0)
         objs.append(ob)
@@ -168,6 +214,7 @@ def build():
                              fuse_res=(12, 80, 140), dark_before_z=-4.10)
     objs += o
     objs += window_trim(M)
+    objs += window_posts(M)
     fixed = {ob.name for ob in objs}            # 胴体から作った内壁・隔壁・窓枠は動かさない
     F = P.PanelFrame(PANEL_ORIGIN, PANEL_TILT)
     rot = F.rot()
