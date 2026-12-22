@@ -20,6 +20,15 @@ var eye := Vector3(0, 0.5, -2.55)        # 操縦席の目の位置（機体座�
 var tow_hook := Vector3(0, -0.36, -3.55)
 var panel := Vector3.ZERO               # 計器盤の位置（glTF に panel があれば）
 var _rest := {}                          # 部品の初期の姿勢
+func _shadow_only(n: Node, on: bool) -> void:
+	if n is GeometryInstance3D:
+		var g := n as GeometryInstance3D
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if on else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		g.layers = (1 | Cockpit.LAYER) if on else 1
+	for c in n.get_children():
+		_shadow_only(c, on)
+
+
 # 主翼のしなり：骨 wing_L_0..3 / wing_R_0..3（根元→翼端）。静止形は 1 g 飛行のたわみ込み
 var skeleton: Skeleton3D
 var wing_bones := []                     # [[L0..L3], [R0..R3]] の骨番号
@@ -280,7 +289,8 @@ static func _rel(p: Node3D, n: Node3D) -> Transform3D:
 # 室内ビュー：自分のパイロット（頭の中にカメラが入る）と、二重になる計器盤の庇を隠す
 func set_cockpit_view(on: bool) -> void:
 	if self_pilot:
-		self_pilot.visible = not on
+		# 自分の体は見せずに影だけ落とす（操縦席の専用の太陽が使う第 2 層にも入れる）：計器盤や脚に頭・肩の影が落ちる
+		_shadow_only(self_pilot, on)
 	for n in hide_in_cockpit:
 		n.visible = not on
 	if on == _cockpit_view:

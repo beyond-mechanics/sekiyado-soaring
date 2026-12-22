@@ -8,6 +8,8 @@
 class_name Cockpit
 extends Node3D
 
+# 内装の描画の層（main.gd の操縦席専用の太陽だけが照らす。近くだけの細かい影を付ける）
+const LAYER := 2
 const MODELS := {"glider": "duo_discus_t", "dimona": "super_dimona", "extra": "extra_330", "shinden": "shinden", "hondajet": "hondajet"}
 const YAW_STRING := {"glider": Vector3(0, 0.63, -2.98), "dimona": Vector3(-0.3, 0.86, -1.42), "extra": Vector3(0, 0.50, -0.98),
 	"shinden": Vector3(0, 0.75, -1.55), "hondajet": Vector3(0, 0.80, -3.6)}
@@ -55,7 +57,207 @@ static func create(visual: AircraftVisual, kind: String) -> Cockpit:
 	c.visible = false
 	visual.add_child(c)
 	c._build(visual)
+	c._set_layer(c)
 	return c
+
+
+# 外形（胴体・キャノピー枠・主翼など）の影を内装に落とす：外形と同じ形の「影だけ」の複製を第 2 層に置く。
+# 外形そのものは本物の太陽（第 1 層）で照らすので、第 2 層に入れると二重に照らされてしまうため複製にする。
+# 透明なキャノピーのガラスは影を落とさない（半透明の材質は影の地図に入らない）
+func _shadow_proxies(n: Node, visual: AircraftVisual) -> void:
+	if n == visual.self_pilot or n in visual.hide_in_cockpit or n is Cockpit:
+		return
+	if n is MeshInstance3D and not String(n.name).begins_with("prop_disc"):
+		var mi := n as MeshInstance3D
+		var px := MeshInstance3D.new()
+		px.name = "cockpit_shadow"
+		px.mesh = mi.mesh
+		if not mi.skeleton.is_empty():
+			px.skeleton = NodePath("../" + str(mi.skeleton))   # 骨（主翼のしなり）は親から見た道のりなので 1 段上から
+		px.skin = mi.skin
+		px.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		px.layers = LAYER
+		mi.add_child(px)
+		_proxy_children(mi, visual)
+		return
+	for c in n.get_children():
+		_shadow_proxies(c, visual)
+
+
+func _proxy_children(mi: Node, visual: AircraftVisual) -> void:
+	for c in mi.get_children():
+		if c.name != "cockpit_shadow":
+			_shadow_proxies(c, visual)
+
+
+# ---------------- 内装の素材感 ----------------
+# Blender の内装は単色の材質（ck_<名前>）なので、Godot 側で表面の細かな凹凸・つやのムラ・色のムラを足す。
+# 模様は機体の座標に貼る三方向投影（UV 不要）。布は織り目、ゲルコートは柚子肌、起毛のグレアシールドはベルベットの縁の光。
+# 画面確認用 --noskin で従来の単色。
+static var _tex := {}
+
+static func _noise_tex(key: String, size: int, freq: float, octaves: int, normal: bool, strength := 4.0) -> Texture2D:
+	if _tex.has(key):
+		return _tex[key]
+	var fn := FastNoiseLite.new()
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.fractal_octaves = octaves
+	fn.frequency = freq
+	fn.seed = key.hash() & 0xffff
+	var t := NoiseTexture2D.new()
+	t.width = size
+	t.height = size
+	t.seamless = true
+	t.noise = fn
+	t.as_normal_map = normal
+	t.bump_strength = strength
+	t.generate_mipmaps = true
+	_tex[key] = t
+	return t
+
+
+# 織り目（平織り）の法線：縦糸と横糸が交互に浮き沈みする高さを描いて法線にする
+static func _weave_tex() -> Texture2D:
+	if _tex.has("weave"):
+		return _tex["weave"]
+	var n := 128
+	var img := Image.create(n, n, false, Image.FORMAT_RF)
+	var cells := 16.0
+	for y in n:
+		for x in n:
+			var u := float(x) / n * cells
+			var v := float(y) / n * cells
+			var cu := int(floor(u))
+			var cv := int(floor(v))
+			var fu := u - cu
+			var fv := v - cv
+			# 糸の断面は丸い。どちらの糸が上かは市松模様
+			var warp := sin(PI * fu)
+			var weft := sin(PI * fv)
+			var over := (cu + cv) % 2 == 0
+			var h := (warp * 0.7 + 0.3 * sin(PI * fv)) if over else (weft * 0.7 + 0.3 * sin(PI * fu))
+			img.set_pixel(x, y, Color(h, 0, 0))
+	img.convert(Image.FORMAT_RGBA8)
+	img.bump_map_to_normal_map(6.0)
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_tex["weave"] = t
+	return t
+
+
+# 名前ごとの作り：[法線の模様, 1 m あたりの繰り返し, 凹凸の強さ, 粗さ, クリアコート, 縁の光（布の起毛）, 色ムラ]
+const SKIN := {
+	"gel": ["peel", 18.0, 0.18, 0.28, 0.7, 0.0, 0.06],
+	"shell": ["peel", 14.0, 0.25, 0.55, 0.25, 0.0, 0.18],
+	"floor": ["scuff", 9.0, 0.35, 0.8, 0.0, 0.0, 0.25],
+	"frame": ["powder", 150.0, 0.12, 0.55, 0.0, 0.0, 0.08],
+	"panel": ["powder", 150.0, 0.12, 0.65, 0.0, 0.0, 0.08],
+	"console": ["powder", 150.0, 0.12, 0.6, 0.0, 0.0, 0.1],
+	"bezel": ["powder", 90.0, 0.2, 0.45, 0.0, 0.0, 0.0],
+	"black": ["powder", 90.0, 0.2, 0.5, 0.0, 0.0, 0.05],
+	"hood": ["flock", 160.0, 0.45, 1.0, 0.0, 0.45, 0.12],
+	"seat": ["weave", 70.0, 0.55, 0.95, 0.0, 0.5, 0.15],
+	"strap": ["weave", 220.0, 0.6, 0.85, 0.0, 0.4, 0.1],
+	"suit": ["weave", 140.0, 0.45, 0.9, 0.0, 0.5, 0.15],
+	"grip": ["flock", 220.0, 0.35, 0.65, 0.0, 0.0, 0.05],
+	"rubber": ["flock", 220.0, 0.35, 0.85, 0.0, 0.0, 0.05],
+	"shoe": ["scuff", 40.0, 0.3, 0.7, 0.0, 0.0, 0.15],
+}
+
+
+func _skin(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i) as StandardMaterial3D
+			if m == null or not m.resource_name.begins_with("ck_"):
+				continue
+			var key := m.resource_name.substr(3)
+			if not SKIN.has(key):
+				continue
+			if not _tex.has("mat_" + type + key):
+				_tex["mat_" + type + key] = _skinned(m, SKIN[key])
+			mi.set_surface_override_material(i, _tex["mat_" + type + key])
+	for c in root.get_children():
+		_skin(c)
+
+
+static func _skinned(src: StandardMaterial3D, spec: Array) -> StandardMaterial3D:
+	var m := src.duplicate() as StandardMaterial3D
+	var kind: String = spec[0]
+	var nt: Texture2D
+	match kind:
+		"weave":
+			nt = _weave_tex()
+		"peel":
+			nt = _noise_tex("peel", 256, 0.06, 2, true, 3.0)
+		"scuff":
+			nt = _noise_tex("scuff", 256, 0.02, 4, true, 6.0)
+		"powder":
+			nt = _noise_tex("powder", 256, 0.2, 2, true, 4.0)
+		_:
+			nt = _noise_tex("flock", 256, 0.35, 2, true, 6.0)
+	m.normal_enabled = true
+	m.normal_texture = nt
+	m.normal_scale = spec[2]
+	m.uv1_triplanar = true
+	m.uv1_triplanar_sharpness = 4.0
+	m.uv1_scale = Vector3.ONE * float(spec[1])
+	m.roughness = spec[3]
+	# つやのムラ（手の脂・拭き跡・すれ）：大きめの斑で粗さを上下させる
+	m.roughness_texture = _variation_tex(0.35)
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	if spec[4] > 0.0:
+		m.clearcoat_enabled = true
+		m.clearcoat = spec[4]
+		m.clearcoat_roughness = 0.12
+	if spec[5] > 0.0:
+		# 布・起毛：かすめて見る縁が白っぽく光る（ベルベットの光沢）
+		m.rim_enabled = true
+		m.rim = spec[5]
+		m.rim_tint = 0.6
+	if spec[6] > 0.0:
+		# 色のムラ（日焼け・汚れ・色あせ）：細かい凹凸とは別の大きな斑を掛ける
+		m.detail_enabled = true
+		m.detail_mask = null
+		m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		m.detail_albedo = _variation_tex(float(spec[6]))
+		m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+	return m
+
+
+# ムラ：1〜(1−amount) の斑（掛け算で使う。色ムラ＝汚れ・色あせ、粗さのムラ＝手の脂・拭き跡）
+static func _variation_tex(amount: float) -> Texture2D:
+	var key := "var%.2f" % amount
+	if _tex.has(key):
+		return _tex[key]
+	var n := 256
+	var fn := FastNoiseLite.new()
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.fractal_octaves = 4
+	fn.frequency = 0.01
+	fn.seed = 77
+	var img := Image.create(n, n, true, Image.FORMAT_RGB8)
+	for y in n:
+		for x in n:
+			# 繰り返しの継ぎ目が出ないように 4 隅を混ぜる
+			var fx := float(x) / n
+			var fy := float(y) / n
+			var v := fn.get_noise_2d(x, y) * (1.0 - fx) * (1.0 - fy) + fn.get_noise_2d(x - n, y) * fx * (1.0 - fy) \
+				+ fn.get_noise_2d(x, y - n) * (1.0 - fx) * fy + fn.get_noise_2d(x - n, y - n) * fx * fy
+			var g := clampf(1.0 - amount * (0.5 + 0.9 * v), 0.0, 1.0)
+			img.set_pixel(x, y, Color(g, g, g))
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_tex[key] = t
+	return t
+
+
+func _set_layer(n: Node) -> void:
+	if n is VisualInstance3D:
+		(n as VisualInstance3D).layers = LAYER
+	for ch in n.get_children():
+		_set_layer(ch)
 
 
 func _mat(col: Color, rough := 0.6, metal := 0.0) -> StandardMaterial3D:
@@ -80,7 +282,8 @@ func _walk(n: Node) -> void:
 	if n is Node3D:
 		nodes[String(n.name)] = n
 	if n is MeshInstance3D:
-		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# 内装どうしで影を落とす（枠・庇・脚の影）。照らすのは操縦席専用の太陽だけなので、地形の粗い影の地図には入らない
+		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for c in n.get_children():
 		_walk(c)
 
@@ -93,6 +296,8 @@ func _build(visual: AircraftVisual) -> void:
 	var root := (load(path) as PackedScene).instantiate()
 	add_child(root)
 	_walk(root)
+	if not OS.get_cmdline_user_args().has("--noskin"):
+		_skin(root)
 	if visual.has_pilots:     # 隣・前の席の人は外形の人体を見せるので、内装の脚は隠す
 		for k in nodes:
 			if String(k).begins_with("passenger_") or String(k).begins_with("copilot_"):
@@ -111,6 +316,7 @@ func _build(visual: AircraftVisual) -> void:
 		if nodes.has("pedal_L" + suf):
 			pedals_l.append(nodes["pedal_L" + suf])
 			pedals_r.append(nodes["pedal_R" + suf])
+	_shadow_proxies(visual, visual)
 	_build_dials()
 	_build_screens()
 	_build_arm()

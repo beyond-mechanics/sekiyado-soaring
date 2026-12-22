@@ -81,8 +81,23 @@ func _initialize() -> void:
 	vc.build(cl, atmo, func(_x, _z): return 0.0)
 	vc.visible = true
 	vc.material.set_shader_parameter("tower", float(args.get("tower", "0.5")))
+	if args.has("sigma"):
+		vc.material.set_shader_parameter("sigma", float(args.sigma))
 	_sun = sun
 	_env = env
+	# 深度の確認用：カメラのすぐ前に黒い箱（--box）、TAA（--taa）、MSAA（--msaa=0..3）
+	if args.has("box"):
+		var bm := MeshInstance3D.new()
+		var bx := BoxMesh.new()
+		bx.size = Vector3(0.3, 0.15, 0.1)
+		bm.mesh = bx
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.05, 0.05, 0.05)
+		bm.material_override = bmat
+		cam.add_child(bm)
+		bm.position = Vector3(0, 0, -0.7)
+	get_root().use_taa = args.has("taa")
+	get_root().msaa_3d = int(args.get("msaa", "0")) as Viewport.MSAA
 
 
 func _process(_dt: float) -> bool:
