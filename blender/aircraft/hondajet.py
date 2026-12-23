@@ -66,7 +66,7 @@ AIL = (4.05, 5.85, 0.74)
 FLAP = (0.85, 3.95, 0.70)
 # 2026-12-20：真正面（台北・松山の写真）と真後ろの写真で、胴体の半幅 0.79 m を物差しにして測り直した。
 # ナセルの中心は中心線から約 1.5 m（胴体のすぐ横、主脚の真上）、高さは胴体の上の方（約 0.5）
-NACELLE_X, NACELLE_Y, NACELLE_R = 1.50, 0.50, 0.37
+NACELLE_X, NACELLE_Y, NACELLE_R = 1.50, 0.46, 0.40
 NACELLE_Z = (0.86, 2.93)
 GEAR_MAIN = (1.45, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅（写真では主脚はパイロンの真下）
 GEAR_NOSE = (-4.60, 0.20, 0.11)
@@ -263,7 +263,8 @@ def build_nacelle(M, side, detail):
         t = k / nr
         z = z0 + (z1 - z0) * t
         # 吸気口の唇（少し細い）→ 最大径 → 排気口へ絞る
-        r = R * (0.80 + 0.20 * math.sin(min(1.0, t / 0.35) * math.pi / 2)) if t < 0.35 else R * (1.0 - 0.38 * ((t - 0.35) / 0.65) ** 1.6)
+        # 2026-12-23：真横の写真ではナセルは太い筒（直径約 0.8 m）で、後ろ 3 割だけ絞る。これまでは細く絞りすぎて小さく見えた
+        r = R * (0.86 + 0.14 * math.sin(min(1.0, t / 0.22) * math.pi / 2)) if t < 0.22 else (R if t < 0.62 else R * (1.0 - 0.26 * ((t - 0.62) / 0.38) ** 1.4))
         rows.append([sim(x + r * math.cos(a * 2 * math.pi / n), y + r * math.sin(a * 2 * math.pi / n), z) for a in range(n)])
     parts = [C.grid_mesh(f'nacelle_{s}', rows, mats=[M['white']])]
     lip = C.torus(f'inlet_lip_{s}', R * 0.80, 0.035, n, 8, M['lip'])
@@ -278,13 +279,14 @@ def build_nacelle(M, side, detail):
         spin = C.grid_mesh(f'fan_spinner_{s}', [[sim(x + r * math.cos(a * 2 * math.pi / 16), y + r * math.sin(a * 2 * math.pi / 16), z0 + 0.22 - 0.16 * (1 - r / 0.13) ** 0.7) for a in range(16)] for r in (0.004, 0.06, 0.11, 0.13)],
                            mats=[M['fan']], cap_ends=True)
         parts.append(spin)
-    ex = C.cylinder(f'exhaust_{s}', R * 0.58, 0.05, n, M['exhaust'], axis='z')
+    ex = C.cylinder(f'exhaust_{s}', R * 0.66, 0.05, n, M['exhaust'], axis='z')
     ex.location = sim(x, y, z1 - 0.02)
     parts.append(ex)
     # パイロン：主翼の上面から斜め前へ伸びてナセルの下面に付く薄い板
     yw = dihedral(NACELLE_X) + 0.05
-    py = [{'le': V((x, yw, 1.05)), 'c': 1.25, 'th': 0.12, 'up': V((1, 0, 0))},
-          {'le': V((x, y - R * 0.85, 1.25)), 'c': 1.40, 'th': 0.12, 'up': V((1, 0, 0))}]
+    # 実機のパイロンは太い流線形の覆い（真正面で幅約 0.25 m）。主翼の上面の中ほどから後縁の後ろまで
+    py = [{'le': V((x, yw, 0.80)), 'c': 1.75, 'th': 0.15, 'up': V((1, 0, 0))},
+          {'le': V((x, y - R * 0.80, 1.05)), 'c': 1.75, 'th': 0.12, 'up': V((1, 0, 0))}]
     parts.append(C.loft_airfoil(f'pylon_{s}', py, mats=[M['white']], m=12 if detail else 6))
     for p in parts:
         if p.type == 'MESH':
