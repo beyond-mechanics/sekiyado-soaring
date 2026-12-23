@@ -46,6 +46,7 @@ var winch_truck: Node3D
 var line_mesh: ImmediateMesh
 var camera: Camera3D
 var sun: DirectionalLight3D
+var cockpit_sun: DirectionalLight3D   # 操縦席の内装だけを照らす太陽（近くだけの細かい影）
 var world_env: WorldEnvironment
 var sky_mat: ShaderMaterial
 var sun_rays: SunRays
@@ -267,7 +268,24 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 600.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	# 操縦席の内装（第 2 層）は、すぐ近くだけを細かく影付けする専用の太陽で照らす。
+	# 地形用の影は 600〜1200 m 先までを 1 枚に収めるので 1 画素が数 cm になり、内装に影を付けるとぼやけた斑になっていた（以前は内装の影なし）。
+	# 本物の操縦席では、キャノピー枠・計器盤の庇・自分の体の影が日なたの上にくっきり落ちて、旋回で動く
+	sun.light_cull_mask = 0xFFFFF & ~Cockpit.LAYER
 	add_child(sun)
+	cockpit_sun = DirectionalLight3D.new()
+	cockpit_sun.name = "CockpitSun"
+	cockpit_sun.light_cull_mask = Cockpit.LAYER
+	cockpit_sun.shadow_enabled = true
+	cockpit_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	cockpit_sun.directional_shadow_max_distance = 6.0
+	cockpit_sun.shadow_bias = 0.02
+	cockpit_sun.shadow_normal_bias = 0.6
+	cockpit_sun.shadow_blur = 0.6
+	cockpit_sun.visible = false
+	add_child(cockpit_sun)
+	if shot_args.has("nocksun"):   # 画面確認用：従来どおり（内装も本物の太陽で照らし、内装の影なし）
+		sun.light_cull_mask = 0xFFFFF
 
 
 # 太陽の位置：関宿の緯度経度と今日の日付・時刻から（src/world/sky.js の sunPosition と同じ式）
@@ -364,6 +382,7 @@ func _apply_golden() -> void:
 	var mats: Array = terrain.materials.duplicate() if terrain else []
 	if scenery and scenery.water_material:
 		mats.append(scenery.water_material)
+	(load("res://materials/canopy_glass.tres") as ShaderMaterial).set_shader_parameter("sun_dir_w", sd)
 	for m in mats:
 		m.set_shader_parameter("sun_dir", sd)
 		m.set_shader_parameter("sun_col", sc)
@@ -970,6 +989,13 @@ func _process(dt: float) -> void:
 		for k in cockpits:
 			cockpits[k].visible = cam_mode == 1 and k == s.type
 			models[k].set_cockpit_view(cam_mode == 1)
+		# 内装用の太陽は本物の太陽と同じ向き・色・強さ（操縦席の視点の間だけ影の地図を使う）
+		cockpit_sun.visible = cam_mode == 1 and not shot_args.has("nocksun")
+		# 影は Forward+（画質「最高」）だけ：Compatibility では内装の影が染みのような斑になった
+		cockpit_sun.shadow_enabled = sun.shadow_enabled and RenderingServer.get_current_rendering_method() == "forward_plus"
+		cockpit_sun.global_transform = sun.global_transform
+		cockpit_sun.light_color = sun.light_color
+		cockpit_sun.light_energy = sun.light_energy
 		# 高度計は滑空場の気圧に合わせた QFE
 		cockpits[s.type].animate(s, 0.0 if paused else dt, s.y - s.a.gearH - terrain.field_elevation)
 		var gs := Vector2(s.vx, s.vz).length() if s.on_ground else 0.0
@@ -1521,11 +1547,12 @@ func _apply_quality() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_4X if q >= 2 else (Viewport.MSAA_2X if q == 1 else Viewport.MSAA_DISABLED)
 	# 画質「最高」：時間方向のなめらかさ（TAA）。立体雲のレイマーチの粒々（毎フレーム位置をずらしている）を数フレームで平均して消し、
 	# 電線・草・葉の輪郭のちらつきも抑える（--notaa で無効、比較用）
-	# TAA が輪郭も滑らかにするので、その間は MSAA を 2 倍に下げて重さを相殺する
+	# TAA が輪郭も滑らかにするので、その間は MSAA を切って重さを相殺する。
+	# MSAA 2 倍は不可：深度テクスチャがおかしくなり、立体雲が操縦席のコンパスや庇の上に描かれていた（2026-12-20 版の不具合）
 	var taa := fp and q >= 3 and not shot_args.has("notaa")
 	get_viewport().use_taa = taa
 	if taa:
-		get_viewport().msaa_3d = Viewport.MSAA_2X
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else 2048, true)
 
 

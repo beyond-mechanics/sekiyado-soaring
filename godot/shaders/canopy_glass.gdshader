@@ -14,13 +14,17 @@ uniform float alpha_face : hint_range(0.0, 1.0) = 0.16;   // 正面から見た�
 uniform float alpha_edge : hint_range(0.0, 1.0) = 0.92;   // かすめて見たとき
 uniform float fresnel_power = 4.0;
 uniform float dust : hint_range(0.0, 2.0) = 1.0;          // ほこり・すり傷の量
+uniform vec3 sun_dir_w = vec3(0.0, 1.0, 0.0);             // 太陽の向き（世界座標、main.gd が毎回入れる）
 
 varying vec3 opos;       // 機体の座標での位置 [m]（ほこりの模様を機体に貼り付ける）
 varying float dust_m;    // この画素のほこり・すり傷の濃さ（fragment → light）
 varying float fres;
+varying float glint_k;   // 太陽の光に掛ける量（映り込み＋ほこりの光）。向きの計算は世界座標で fragment で済ませる
+varying vec3 wpos_v;
 
 void vertex() {
 	opos = VERTEX;
+	wpos_v = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 float hash3(vec3 p) {
@@ -58,17 +62,22 @@ void fragment() {
 	wipe = mix(wipe, 0.03, smoothstep(0.0005, 0.002, px));
 	float haze = vnoise(opos * 2.5 + 3.0) * vnoise(opos * 11.0);
 	dust_m = dust * (specks * 0.8 + wipe * 0.12 + haze * 0.05);
+	// 向きは世界座標で求める（light() の VIEW・LIGHT の扱いが描画方式で違い、画質「高」では太陽が背中にあってもほこりが光っていた）
+	vec3 nw = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 to_eye = normalize(CAMERA_POSITION_WORLD - wpos_v);
+	vec3 L = normalize(sun_dir_w);
+	vec3 h = normalize(to_eye + L);
+	float same_side = smoothstep(0.0, 0.05, dot(nw, L)) * smoothstep(0.0, 0.05, dot(nw, to_eye));
+	float spec = pow(max(dot(nw, h), 0.0), 1800.0) * 60.0 * (0.04 + 0.96 * f) * same_side;
+	// ほこりの前方散乱：視線が太陽に近いほど強く光る（太陽から 30° ほど外れるとほぼ消える）
+	float fwd = max(dot(-to_eye, L), 0.0);
+	float glow = pow(fwd, 12.0) * 0.8 + pow(fwd, 80.0) * 1.2;
+	glint_k = spec + dust_m * glow;
 }
 
 void light() {
-	// 表面での太陽のきらめき（磨いたアクリルの鋭いハイライト）
-	vec3 h = normalize(VIEW + LIGHT);
-	float nh = max(dot(NORMAL, h), 0.0);
-	// 映り込みは太陽と目がガラスの同じ側にあるときだけ（ガラス越しに太陽を見るときは H が定まらず、画面全体がにじんでいた）
-	float same_side = smoothstep(0.0, 0.05, dot(NORMAL, LIGHT)) * smoothstep(0.0, 0.05, dot(NORMAL, VIEW));
-	float spec = pow(nh, 1800.0) * 60.0 * (0.04 + 0.96 * fres) * same_side;
-	// ほこりの前方散乱：視線が太陽に近いほど強く光る（太陽から 30° ほど外れるとほぼ消える）
-	float fwd = max(dot(-VIEW, LIGHT), 0.0);
-	float glow = pow(fwd, 12.0) * 0.8 + pow(fwd, 80.0) * 1.2 + 0.01;
-	SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * (spec + dust_m * glow);
+	// 太陽（DirectionalLight）の色・強さ・影だけをここで掛ける
+	if (LIGHT_IS_DIRECTIONAL) {
+		SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * glint_k;
+	}
 }
