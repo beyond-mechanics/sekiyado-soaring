@@ -28,13 +28,14 @@ GEAR_H = 1.25                            # 原点（胴体の中心線）の地�
 # 胴体：z, 半幅, 上端, 下端（下がり気味に尖った層流の機首、太い客室、上へ跳ね上がる尾部）
 FUSE = [
     # 2026-12-17：実機の真横の写真（Wikimedia Commons、全長 12.99 m で縮尺を合わせた）から読み取った輪郭。
-    # 客室の上面は高く平ら（約 1.03）、機首は下へ垂れて細く尖る、尾部は下面が大きく跳ね上がって 5.4 m で丸く終わる
-    (-5.95, 0.025, -0.090, -0.170),
-    (-5.75, 0.170, -0.010, -0.230),
-    (-5.30, 0.340, 0.120, -0.330),
-    (-4.70, 0.490, 0.330, -0.430),
-    (-4.00, 0.630, 0.580, -0.520),
-    (-3.30, 0.740, 0.880, -0.570),
+    # 客室の上面は高く平ら（約 1.03）、機首は下へ垂れて尖る、尾部は下面が大きく跳ね上がって 5.4 m で丸く終わる
+    # 2026-12-22：斜め前の写真では機首は上から見ると太く丸い（風防の下でほぼ客室の幅）。半幅を広げた
+    (-5.95, 0.060, -0.090, -0.170),
+    (-5.75, 0.260, -0.010, -0.230),
+    (-5.30, 0.450, 0.120, -0.330),
+    (-4.70, 0.600, 0.330, -0.430),
+    (-4.00, 0.710, 0.580, -0.520),
+    (-3.30, 0.770, 0.880, -0.570),
     (-2.50, 0.780, 1.020, -0.600),
     (-1.00, 0.780, 1.030, -0.630),
     (0.00, 0.780, 1.030, -0.700),
@@ -63,9 +64,11 @@ WING = [
 ]
 AIL = (4.05, 5.85, 0.74)
 FLAP = (0.85, 3.95, 0.70)
-NACELLE_X, NACELLE_Y, NACELLE_R = 2.05, 0.41, 0.37
+# 2026-12-20：真正面（台北・松山の写真）と真後ろの写真で、胴体の半幅 0.79 m を物差しにして測り直した。
+# ナセルの中心は中心線から約 1.5 m（胴体のすぐ横、主脚の真上）、高さは胴体の上の方（約 0.5）
+NACELLE_X, NACELLE_Y, NACELLE_R = 1.50, 0.50, 0.37
 NACELLE_Z = (0.86, 2.93)
-GEAR_MAIN = (1.30, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅
+GEAR_MAIN = (1.45, 0.80, 0.28, 0.16)     # x, z, 車輪の半径, 幅（写真では主脚はパイロンの真下）
 GEAR_NOSE = (-4.60, 0.20, 0.11)
 
 
@@ -78,11 +81,23 @@ def fuse_at(z):
     return max(rx, 0.004), yt, yb
 
 
+def e_top(z):
+    """断面の上半分の超楕円の指数。操縦席のあたりは小さく（上がとがり、肩が斜め）、実機の風防の 2 枚が載る斜めの肩を作る。"""
+    def ss(a, b, x):
+        u = min(1.0, max(0.0, (x - a) / (b - a)))
+        return u * u * (3 - 2 * u)
+    t = ss(-5.2, -4.4, z) * (1 - ss(-3.2, -2.4, z))
+    return 2.15 - (2.15 - E_TOP_COCKPIT) * t
+
+
+E_TOP_COCKPIT = 1.60
+
+
 def fuse_point(z, a):
     rx, yt, yb = fuse_at(z)
     yc = yb + 0.52 * (yt - yb)
     c, s = math.cos(a), math.sin(a)
-    e = 2.15 if s > 0 else 2.3
+    e = e_top(z) if s > 0 else 2.3
     x = rx * math.copysign(abs(c) ** (2 / e), c)
     y = yc + (yt - yc if s > 0 else yc - yb) * math.copysign(abs(s) ** (2 / e), s)
     return V((x, y, z))
@@ -98,21 +113,53 @@ def win_d(z, y, ny):
     実機の写真に合わせ、胴体の上半分の帯（高さ約 0.5〜0.93）：前の縁は下ほど前へ斜め、屋根は不透明。
     numpy の配列でも数でも使える。"""
     t = win_terms(z, y, ny)
-    return np.minimum(np.minimum(t[0], t[1]), np.minimum(t[2], t[3]))
+    return np.minimum(np.minimum(np.minimum(t[0], t[1]), np.minimum(t[2], t[3])), post_d(z, y))
+
+
+# 2026-12-22：実機は風防（前の大きな 2 枚）と側窓が太い柱で分かれている（斜め前の写真で一番目立つ所）。
+# 柱の中心線は下ほど前へ傾く（下の縁 z=-3.80 → 屋根 z=-3.30）。POST_HW は柱の半幅（黒い塗りの縁 2 cm を除くと見える白い柱は約 8 cm）
+POST_Z = (-3.75, -3.35)
+POST_HW = 0.06
+
+
+def post_z(y):
+    return POST_Z[0] + (POST_Z[1] - POST_Z[0]) * np.clip((y - 0.50) / 0.43, 0.0, 1.0)
+
+
+def post_d(z, y):
+    """風防と側窓の間の柱までの距離（柱の中は負）。"""
+    return np.abs(z - post_z(y)) - POST_HW
 
 
 def win_terms(z, y, ny):
     """win_d の 4 つの縁（前・後ろ・下・屋根）それぞれまでの距離。内装の窓枠（cockpit/hondajet_cockpit.py）は角を丸めて使う。"""
     zf = -4.15 + 0.75 * np.clip((y - 0.50) / 0.43, 0.0, 1.0)       # 前の縁：下ほど前へ斜め（風防）
     za = -2.73 - 0.10 * np.clip((0.90 - y) / 0.35, 0.0, 1.0)       # 後ろの縁（側窓の後ろ）
-    ylow = np.interp(z, [-4.2, -3.5, -2.7], [0.48, 0.53, 0.58])    # 下の縁
-    return z - zf, za - z, y - ylow, 0.93 - y + 0.0 * ny             # 屋根（高さ 0.93 から上は不透明）
+    ylow = np.interp(z, [-4.2, -3.5, -2.7], [0.44, 0.49, 0.55])    # 下の縁
+    # 屋根：高さ 0.93 から上と、上を向いた面（法線の上向き成分 > NY_ROOF）は不透明。2026-12-22 まで後者が無く、
+    # 機首の上面までガラスになって戦闘機の天蓋のように見えていた（実機は左右の風防の間が塗装面で、上へ行くほど広い）
+    return z - zf, za - z, y - ylow, np.minimum(0.93 - y, 2.0 * (NY_ROOF - ny))
+
+
+NY_ROOF = 0.915
+NOSE_COLOR = (0.035, 0.065, 0.14)      # 機首の架空の紺（実機の色見本ではない）
+
+
+def normal_y(z, phi, h=1e-3):
+    """胴体の面（fuse_point(z, π/2 - phi)）の法線の上向き成分（外向き）。"""
+    p0 = fuse_point(z, math.pi / 2 - phi)
+    dp = fuse_point(z, math.pi / 2 - phi - h) - p0         # phi が増える向き（上から横へ）
+    dz = fuse_point(z + h, math.pi / 2 - phi) - p0
+    n = dz.cross(dp).normalized()
+    if n.x < 0 or (abs(n.x) < 1e-6 and n.y < 0):
+        n = -n
+    return n.y
 
 
 def glass_at(z, phi):
     """胴体の面をガラス（透ける）にするか。黒く塗る窓の形（win_d > -0.02）より 3 cm 内側（ギザギザの縁は黒い塗りに隠れる）。"""
     p = fuse_point(z, math.pi / 2 - phi)
-    return phi < 2.2 and float(win_d(z, p.y, math.cos(phi))) > 0.01
+    return phi < 2.2 and float(win_d(z, p.y, normal_y(z, phi))) > 0.01
 
 
 def materials():
@@ -191,13 +238,13 @@ def build_wing(M, side, m, nspan):
     ail = _hinged(f'aileron_{s}', wing_stations(side, a0 + 0.01, a1 - 0.01, max(2, nspan // 2)), hf, mats, max(6, m // 2), side, 'aileron', fm)
     ail['side'] = side
     parts.append(ail)
-    # ウイングレット：翼端から上へ約 0.6 m、後退して外へ少し傾ける
+    # ウイングレット：真正面・真後ろの写真では翼端から上へ約 0.9 m（ほぼ垂直で外へ少し傾く）、横からは大きく後退した細い板
     xt = WING[-1]['x']
     pt = C.lerp_stations(WING, xt)
     yt = dihedral(xt)
     wl = [{'le': V((side * (xt - 0.02), yt, pt['z'])), 'c': pt['c'], 'th': 0.10, 'up': V((side, 0, 0))},
-          {'le': V((side * (xt + 0.06), yt + 0.30, pt['z'] + 0.30)), 'c': 0.55, 'th': 0.09, 'up': V((side, -0.15, 0))},
-          {'le': V((side * (xt + 0.12), yt + 0.62, pt['z'] + 0.60)), 'c': 0.30, 'th': 0.08, 'up': V((side, -0.2, 0))}]
+          {'le': V((side * (xt + 0.04), yt + 0.30, pt['z'] + 0.34)), 'c': 0.56, 'th': 0.09, 'up': V((side, -0.08, 0))},
+          {'le': V((side * (xt + 0.10), yt + 0.88, pt['z'] + 0.86)), 'c': 0.30, 'th': 0.08, 'up': V((side, -0.12, 0))}]
     parts.append(C.loft_airfoil(f'winglet_{s}', wl, mats=[M['white']], m=m))
     for p in parts:
         C.set_auto_smooth(p, 40)
@@ -379,6 +426,12 @@ def surface_features(S):
         S.paint((0.02, 0.025, 0.03), w, rough=0.05, height=-0.0004)
         S.line(d - 1.25, mask=fu * side, width=0.002)
     # 操縦席の窓のまわり：ガラスと同じ黒で窓の形を描く（ガラスの面のギザギザの縁を隠す）
+    # 2026-12-23（ユーザーの判断）：機首と操縦席まわりを架空の紺色に（実機の配色・ロゴは入れない）。
+    # 胴体の帯（yl）より上で、後ろの縁は屋根で z=-2.3、下へ行くほど前へ斜めに切れる
+    yl0 = np.interp(z, [-5.95, -4.80, -3.60, -2.00, 2.20], [-0.13, -0.06, 0.08, 0.12, 0.12])
+    zend = -2.3 + 0.9 * (y - 1.0)
+    nose = ss(-0.012, 0.012, y - yl0 - 0.012) * ss(0.012, -0.012, z - zend) * fu
+    S.paint(NOSE_COLOR, nose, rough=0.16)
     S.paint((0.015, 0.02, 0.025), ss(-0.026, -0.014, win_d(z, y, N[:, 1])) * fu, rough=0.04)
     # 胴体の帯：機首の先から操縦席の窓の下を通って客室の窓の下を後ろへ、尾部で尾翼の付け根へ跳ね上がる紺の線
     zk = [-5.95, -4.80, -3.60, -2.00, 2.20, 3.80, 4.80, 5.40]
